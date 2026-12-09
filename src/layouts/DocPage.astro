@@ -1,0 +1,51 @@
+---
+// 非编号长文页（前言）：单栏居中，不带左侧目录
+import Base from './Base.astro';
+
+interface Props {
+  /** Astro 5 的 MDX 布局把 frontmatter 整包传进来；直接当页面用时也接受平铺字段 */
+  title?: string;
+  kicker?: string;
+  frontmatter?: { title?: string; kicker?: string };
+}
+const fm = Astro.props.frontmatter ?? Astro.props;
+const title = fm.title ?? '前言';
+const kicker = fm.kicker;
+---
+<Base title={title} view="doc">
+  <main class="ai-scroll" id="main">
+    <div class="ai-doc">
+      <article class="ai-article dp">
+        <header class="dp-head">
+          {kicker && <p class="dp-kicker">{kicker}</p>}
+          <h1 class="dp-title">{title}</h1>
+        </header>
+        <slot />
+        <nav class="ai-stepnav">
+          <a href="/">← 返回学习路线</a>
+          <a href="/l/1">从第 01 讲开始 →</a>
+        </nav>
+      </article>
+    </div>
+  </main>
+</Base>
+
+<style>
+  .dp-head { margin: 0 0 var(--space-8); text-align: center; }
+  .dp-kicker {
+    margin: 0 0 var(--space-3); font-family: var(--font-sans); font-size: 13px;
+    letter-spacing: .08em; color: var(--ink-3);
+  }
+  .dp-title {
+    display: block; margin: 0 auto; font-size: 38px; line-height: 1.35; font-weight: 700;
+    letter-spacing: .01em; color: var(--ink); text-align: center; text-wrap: balance;
+  }
+  .dp :global(p) { font-size: 19px; line-height: 1.95; text-indent: 2em; }
+  .dp :global(.ai-sign) {
+    margin: var(--space-8) 0 0; text-indent: 0; text-align: right; font-family: var(--font-sans);
+    font-size: 15px; line-height: 1.9; color: var(--ink-2);
+  }
+  @media (max-width: 720px) {
+    .dp-title { font-size: 28px; }
+  }
+</style>

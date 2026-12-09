@@ -155,10 +155,16 @@ html.ai-full, html.ai-full body { height: 100%; overflow: hidden; }
 .ai-lrow-tags { display: flex; gap: var(--space-1); padding-top: 1px; }
 .ai-lrow-go { color: var(--ink-3); padding-top: 1px; }
 .ai-lrow.is-off .ai-lrow-title, .ai-lrow.is-off .ai-lrow-q, .ai-lrow.is-off > .ai-num { opacity: .45; }
+/* 篇列表顶部的非编号文档行（前言）：用浅色底和「序」标记区分 */
+.ai-lrow-doc { background: var(--accent-soft); }
+.ai-tree-doc { padding-left: 20px; }
+.ai-tree-doc a[aria-current="true"] { color: var(--accent); }
 
 /* ---------- Article page (reading layout, no page TOC) ---------- */
 .ai-read { background: var(--surface); }
 .ai-doc { max-width: 760px; margin: 0 auto; padding: var(--space-12) var(--space-8) 120px; }
+/* 长文页（前言）用稍宽的正文栏，四页手稿并排时不至于太小 */
+.ai-doc--wide { max-width: 980px; }
 .ai-article { font-family: var(--font-serif); font-size: 17px; line-height: 30px; color: var(--ink); }
 .ai-art-head { margin-bottom: var(--space-8); scroll-margin-top: var(--space-6); }
 .ai-kicker { display: flex; flex-wrap: wrap; gap: var(--space-3); font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink-3); margin-bottom: var(--space-2); }
@@ -396,6 +402,11 @@ html[data-route="fast"] .route-note-fast { display: block; }
 .ai-wf-ph b { display: inline; font-size: 15px; line-height: 24px; font-weight: 600; }
 .ai-wf-ph .ai-num { font-size: 12px; white-space: nowrap; }
 .ai-wf-ph:hover b, .ai-wf-ph:hover .ai-num { color: var(--accent); }
+/* 前言：第一章列顶的非编号长文入口，无底色，左对齐，读起来和下面的篇标题同一层级 */
+.ai-wf-doc { display: block; padding: 0 8px 0 16px; margin-bottom: -9px; text-decoration: none; }
+.ai-wf-doc-t { display: block; font-size: 15px; line-height: 24px; font-weight: 600; color: var(--ink); }
+.ai-wf-doc-t .ai-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); margin: 0 8px 0 0; vertical-align: middle; }
+.ai-wf-doc:hover .ai-wf-doc-t { color: var(--accent); }
 .ai-wf .ai-lk { padding: 4px 8px; color: var(--ink); }
 .ai-wf .ai-lk:hover { color: var(--accent); }
 /* narrower screens: keep the five columns and scroll sideways; phones stack chapters */

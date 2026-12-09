@@ -1,9 +1,10 @@
 ---
 // 篇页和文章页左侧的目录树：只显示当前章（篇 › 讲），顶部 1–5 切章；不用线条。
-import { CH, PN, partLs, chLs, chName, pad } from '../data/course';
+import { CH, PN, PREFACE, partLs, chLs, chName, pad } from '../data/course';
 
 interface Props { ch: number; part: number; lec?: number }
 const { ch, part, lec = 0 } = Astro.props;
+const onPreface = Astro.url.pathname.replace(/\/$/, '') === PREFACE.href;
 ---
 <aside class="ai-side" id="side" aria-label="课程目录" data-here={ch}>
   <div class="ai-side-head">
@@ -22,6 +23,11 @@ const { ch, part, lec = 0 } = Astro.props;
         {c.parts.length} 篇 · {chLs(c.n).length} 讲
         {c.n !== ch && <a href="#" data-back>· 回到当前章</a>}
       </div>
+      {c.n === PREFACE.ch && (
+        <div class="ai-tree-prow ai-tree-doc">
+          <a href={PREFACE.href} aria-current={onPreface ? 'true' : undefined}>✎ 前言</a>
+        </div>
+      )}
       {c.parts.map((p) => {
         const ls = partLs(p);
         return (

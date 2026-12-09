@@ -8,3 +8,6 @@ exports/
 # Python
 __pycache__/
 *.pyc
+
+# 前言手稿原图（HEIF 伪装的 .PNG，10MB）；网站用的是 public/preface 里的 JPEG
+前言手稿/

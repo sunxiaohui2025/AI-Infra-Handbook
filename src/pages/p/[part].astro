@@ -2,7 +2,7 @@
 // 篇页：居中两栏，左侧本章目录，右侧本篇讲列表。
 import Base from '../../layouts/Base.astro';
 import SideNav from '../../components/SideNav.astro';
-import { CH, PN, partLs, chOf, chName, pad, fastCount, prevNextPart } from '../../data/course';
+import { CH, PN, PREFACE, partLs, chOf, chName, pad, fastCount, prevNextPart } from '../../data/course';
 
 export function getStaticPaths() {
   return Object.keys(PN).map((p) => ({ params: { part: p } }));
@@ -33,6 +33,13 @@ const { prev: prevPart, next: nextPart } = prevNextPart(p);
             </span>
           </div>
           <div class="ai-list">
+            {p === PREFACE.ch && (
+              <a class="ai-lrow ai-lrow-doc" href={PREFACE.href}>
+                <span class="ai-num">序</span>
+                <span><div class="ai-lrow-title">{PREFACE.title}</div></span>
+                <span class="ai-lrow-go">→</span>
+              </a>
+            )}
             {ls.map((l) => (
               <a class="ai-lrow" href={`/l/${l.id}`} data-skip={l.fast ? undefined : '1'}>
                 <span class="ai-num">{pad(l.id)}</span>

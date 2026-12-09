@@ -201,6 +201,13 @@ export const LECTURES: Lecture[] = RAW.map((s, i) => {
   };
 });
 
+/** 前言：第一章开头的一篇非编号长文（正文 + 四页手稿），不占 153 讲的编号。 */
+export const PREFACE = {
+  href: '/preface',
+  title: '前言',
+  ch: 1,
+};
+
 export const pad = (n: number) => (n < 10 ? '0' + n : String(n));
 export const partLs = (p: number) => LECTURES.filter((l) => l.part === p);
 export const chLs = (n: number) => LECTURES.filter((l) => l.ch === n);

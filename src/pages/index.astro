@@ -4,7 +4,7 @@
 // 查找用顶栏的搜索（⌘K），首页不再单独放筛选框。
 import Base from '../layouts/Base.astro';
 import WfPart from '../components/WfPart.astro';
-import { CH, chName } from '../data/course';
+import { CH, PN, PREFACE, chName } from '../data/course';
 ---
 <Base title="学习路线" view="home">
   <main class="ai-scroll" id="main">
@@ -29,6 +29,11 @@ import { CH, chName } from '../data/course';
                 <h2><span class="ai-step-n">{c.n}</span>{chName(c)}</h2>
               </header>
               <div class="ai-wf-parts">
+                {c.n === PREFACE.ch && (
+                  <a class="ai-wf-part ai-wf-doc" href={PREFACE.href} data-text="前言 preface">
+                    <span class="ai-wf-doc-t"><i class="ai-dot" aria-hidden="true"></i><b>{PREFACE.title}</b></span>
+                  </a>
+                )}
                 {c.parts.map((p) => <WfPart p={p} ch={c.n} />)}
               </div>
             </section>
