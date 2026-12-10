@@ -63,6 +63,23 @@ body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 figure, .ai-fig { break-inside: avoid; }
 `;
 
+/* ---------- 前言页专用打印样式 ---------- */
+const PREFACE_CSS = `
+.dp-head { break-after: avoid; text-align: center !important; }
+.dp-kicker { font-family: "Noto Sans SC", sans-serif !important; font-size: 11px !important;
+  letter-spacing: .3em !important; color: #1f6b5a !important; }
+.ai-article.dp h1.dp-title { display: block !important; font-size: 27px !important; line-height: 38px !important;
+  text-align: center !important; margin: 0 auto 8mm !important; }
+.ai-article.dp p { font-size: 15.5px !important; line-height: 27px !important; text-indent: 2em !important; }
+.ai-article.dp .ai-sign { text-indent: 0 !important; text-align: right !important; font-size: 13px !important; line-height: 24px !important; }
+.ms.is-sm { max-width: none !important; margin: 12mm 0 0 !important; }
+.ms.is-sm .ms-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 4mm !important; }
+.ms-thumb { border: 0 !important; border-radius: 0 !important; background: none !important; cursor: auto !important; }
+.ms-thumb:hover img { opacity: 1 !important; }
+.ms-no, .ms-lb { display: none !important; }
+.ms-cap { text-align: center !important; font-size: 10px !important; color: #706e66 !important; }
+`;
+
 /* ---------- 全书合订：封面 / 篇扉页 / 总目录 ---------- */
 function buildBookCoverHtml(count, range, chStats) {
   const today = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -143,6 +160,9 @@ function buildMasterTocHtml(pn, parts, pageMap, chStats) {
     }).join('');
     return `<section><div class="part">第 ${p.part} 篇 · ${p.name}<span class="pg">${divPg}</span></div><ol>${rows}</ol></section>`;
   }).join('');
+  const prefaceRow = `<section><div class="part">前言<span class="pg"></span></div><ol>` +
+    `<li><span class="no">序</span><span class="t">当技术被击穿，我们还剩下什么</span>` +
+    `<span class="tag">四页手稿</span><span class="pg"></span></li></ol></section>`;
   const pending = `${parts.length < totalParts ? `<section class="pending"><div class="part">其余篇目</div><div class="nolect">全站共 ${totalParts} 篇，此处只收录已完成的 ${parts.length} 篇（${count} 讲）。</div></section>` : ''}`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>目录 · AI Infra-HandBook</title>${FONTS_LINK}<style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -166,6 +186,7 @@ li .pg { font-family: "JetBrains Mono", "SF Mono", monospace; font-size: 12px; c
   <div class="kicker">AI INFRA · HANDBOOK</div>
   <h1>目 录</h1>
   <div class="sub">全书 ${chapters} 章 ${totalParts} 篇 · 本整理版收录 ${count} 讲（已写 ${parts.length} 篇）</div>
+  ${prefaceRow}
   ${sections}
   ${pending}
 </div></body></html>`;
@@ -334,6 +355,12 @@ async function renderBook(browser, parts, pn, chStats) {
   const allLectures = parts.flatMap((p) => p.lectures);
   const range = [allLectures[0].id, allLectures[allLectures.length - 1].id];
   const cover = await renderHtmlToPdf(browser, buildBookCoverHtml(allLectures.length, range, chStats), COVER_MARGIN);
+  const coverPages = (await PDFDocument.load(cover)).getPageCount();
+  // 前言排在封面之后、目录之前：不编页码，所以正文页码从目录页开始（第一页编号 1）
+  const preface = await renderPrefacePdf(browser);
+  const prefacePages = (await PDFDocument.load(preface)).getPageCount();
+  const frontPages = coverPages + prefacePages;
+  console.log(`    封面 ${coverPages} 页 + 前言 ${prefacePages} 页`);
 
   // 并发渲染篇扉页 + 各讲，避免串行等待拖慢整本书
   const CONC = 4;
@@ -353,7 +380,7 @@ async function renderBook(browser, parts, pn, chStats) {
   const dummyBuf = await renderHtmlToPdf(browser, dummyToc, TOC_MARGIN);
   const tocPages = (await PDFDocument.load(dummyBuf)).getPageCount();
 
-  // 布局：封面(index 0) + 目录(tocPages) + [扉页 + 各讲]
+  // 布局：封面 + 前言(frontPages 之前) + 目录(tocPages) + [扉页 + 各讲]
   const pageMap = { div: {}, lec: {} };
   let next = 1 + tocPages;
   for (let i = 0; i < parts.length; i++) {
@@ -369,18 +396,19 @@ async function renderBook(browser, parts, pn, chStats) {
   const tocBuf = await renderHtmlToPdf(browser, buildMasterTocHtml(pn, parts, pageMap, chStats), TOC_MARGIN);
   const realPages = (await PDFDocument.load(tocBuf)).getPageCount();
   if (realPages !== tocPages) console.warn(`提示：目录页数 ${tocPages} -> ${realPages}，页码可能偏移（建议复查）`);
-  const bufs = [cover, tocBuf];
+  const bufs = [cover, preface, tocBuf];
   for (const pd of partData) bufs.push(pd.divider, ...pd.lecBufs);
-  const merged = await mergePdfs(bufs, 1);
-  // pageMap 是「去掉封面后的编号页码」：mergePdfs 从封面(第1页)起不编页码，
-  // 故「编号页码 N」对应「绝对页 N + 封面页数」。PDF 书签/链接要用绝对页号。
-  const coverPages = (await PDFDocument.load(cover)).getPageCount();
+  const merged = await mergePdfs(bufs, frontPages);
+  // pageMap 是「去掉封面与前言后的编号页码」：mergePdfs 从目录(编号 1)起才编页码，
+  // 故「编号页码 N」对应「绝对页 N + frontPages」。PDF 书签/链接要用绝对页号。
   const navMerged = await addPdfNav(merged, {
     title: '《AI Infra-HandBook》',
     tocPages,
+    frontPages,
+    prefacePage: coverPages + 1,
     parts: parts.map((p) => ({
-      part: p.part, name: p.name, page: pageMap.div[p.part] + coverPages,
-      lectures: p.lectures.map((l) => ({ id: l.id, title: l.title, page: pageMap.lec[l.id] + coverPages })),
+      part: p.part, name: p.name, page: pageMap.div[p.part] + frontPages,
+      lectures: p.lectures.map((l) => ({ id: l.id, title: l.title, page: pageMap.lec[l.id] + frontPages })),
     })),
   });
   return { merged: navMerged, totalPages, count: allLectures.length, range, tocPages };
@@ -396,6 +424,38 @@ async function renderLecturePdf(browser, id) {
   await page.addStyleTag({ content: PRINT_CSS });
   try { await page.evaluate(() => document.fonts && document.fonts.ready); } catch (e) {}
   await page.waitForTimeout(500);
+  const buf = await page.pdf({ format: 'A4', printBackground: true, margin: CONTENT_MARGIN });
+  await page.close();
+  return buf;
+}
+
+/* 前言页：单栏长文 + 四页手稿。手稿缩略图只有 640px 宽，印到纸上会糊，
+   渲染前换成 1800px 的原图，并按两页一行排版。 */
+async function renderPrefacePdf(browser) {
+  const page = await browser.newPage({ viewport: { width: 900, height: 1200 } });
+  await page.goto(`http://localhost:${PORT}/preface`, { waitUntil: 'load', timeout: 60000 });
+  await page.evaluate(() => { document.documentElement.dataset.route = 'full'; });
+  await page.addStyleTag({ content: PRINT_CSS + PREFACE_CSS });
+  // 缩略图是 loading="lazy" 且只有 640px 宽：换成 1800px 原图，并改成立即加载，
+  // 否则打印时手稿要么糊、要么因为不在视口里根本没被请求。
+  await page.evaluate(() => {
+    document.querySelectorAll('.ms-thumb img').forEach((img) => {
+      img.loading = 'eager';
+      img.setAttribute('src', img.getAttribute('src').replace(/-thumb\.jpg$/, '.jpg'));
+      img.setAttribute('width', '1800');
+      img.setAttribute('height', '1350');
+    });
+  });
+  // 等图 + 等字体，都设上限：任何资源卡住都不能拖死整本书
+  await Promise.race([
+    page.evaluate(() => Promise.all([...document.images].map((i) => (i.complete ? 0
+      : new Promise((r) => { i.onload = r; i.onerror = r; }))))).catch(() => {}),
+    new Promise((r) => setTimeout(r, 20000)),
+  ]);
+  try { await page.evaluate(() => document.fonts && document.fonts.ready); } catch (e) {}
+  await page.waitForTimeout(400);
+  const missing = await page.evaluate(() => [...document.images].filter((i) => i.getAttribute('src') && !i.naturalWidth).length);
+  if (missing) console.warn(`    提示：前言有 ${missing} 张手稿图未加载成功`);
   const buf = await page.pdf({ format: 'A4', printBackground: true, margin: CONTENT_MARGIN });
   await page.close();
   return buf;
@@ -558,4 +618,9 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// 直接 `node scripts/export-pdf.mjs` 时跑主流程；被测试脚本 import 时不跑。
+if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error(e); process.exit(1); });
+}
+
+export { serve, renderPrefacePdf, PORT };

@@ -9,7 +9,9 @@
 # manifest.json 结构：
 #   {
 #     "title": "《AI Infra-HandBook》",
-#     "tocPages": 8,                 // 总目录占几页（0 基的目录页为 1..tocPages）
+#     "tocPages": 8,                 // 总目录占几页
+#     "frontPages": 2,               // 目录之前的页数（封面 + 前言），其页码为 1..frontPages
+#     "prefacePage": 2,              // 前言首页（1 基），可省
 #     "parts": [
 #       {"part":1,"name":"数学基础","page":9,       // page 是 1 基页号
 #        "lectures":[{"id":1,"title":"向量","page":10}, ...]},
@@ -89,9 +91,12 @@ def main():
     doc = fitz.open(inp)
     toc_pages = int(man.get("tocPages", 1))
     parts = man.get("parts", [])
+    # 目录之前的页数：封面（+ 前言）。这些页不编页码，目录第一页才是编号 1。
+    front_pages = int(man.get("frontPages", 1))
+    preface_page = man.get("prefacePage")
 
-    # 目录页的 0 基范围：封面=0；目录从 1 开始，共 toc_pages 页
-    lo, hi = 1, min(1 + toc_pages, doc.page_count)
+    # 目录页的 0 基范围：[front_pages, front_pages + toc_pages)
+    lo, hi = front_pages, min(front_pages + toc_pages, doc.page_count)
 
     # ---- 0) 缓存目录页的 span / 行 ----
     pages_spans = []   # 每页 spans
@@ -102,7 +107,10 @@ def main():
         pages_lines.append(ln)
 
     # ---- 1) 侧边栏书签 ----
-    toc = [[1, "封面", 1], [1, "目录", 2]]
+    toc = [[1, "封面", 1]]
+    if preface_page:
+        toc.append([1, "前言", int(preface_page)])
+    toc.append([1, "目录", front_pages + 1])
     for p in parts:
         toc.append([1, f"第 {p['part']} 篇 · {p['name']}", int(p["page"])])
         for lec in p.get("lectures", []):
@@ -122,6 +130,18 @@ def main():
             n_links += 1
         except Exception:
             pass
+
+    # ---- 1.5) 目录里的「前言」行 -> 前言首页 ----
+    if preface_page:
+        for idx, lines in enumerate(pages_lines):
+            hit = None
+            for text, rect in lines:
+                if "当技术被击穿" in text:
+                    hit = rect
+                    break
+            if hit:
+                add_link(lo + idx, hit, preface_page, "preface")
+                break
 
     # ---- 2) 篇标题行 -> 篇扉页（找同时含「篇」和篇名的行）----
     for p in parts:
@@ -168,8 +188,8 @@ def main():
             if best:
                 add_link(best[0], best[1], lec["page"], f"lecture {lec['id']}")
 
-    # ---- 4) 内容页（跳过封面 1 页 + 目录 toc_pages 页）右下角低调版权标识 ----
-    add_watermark(doc, skip_pages=1 + toc_pages)
+    # ---- 4) 内容页（跳过封面/前言 + 目录 toc_pages 页）右下角低调版权标识 ----
+    add_watermark(doc, skip_pages=front_pages + toc_pages)
 
     # 不要用 garbage=3：它会对大文件做重复对象去重遍历（落盘前纯 GC），
     # 一本 280MB/上千页的书能卡 20+ 分钟；garbage=1 只清未用对象、速度快，
