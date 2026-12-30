@@ -3,7 +3,7 @@
 // 32 个请求正在 decode（上下文各约 1000 个 token），第 2 步之后来了一个长提示。
 // 每一步的 token 预算：先给 32 个 decode 各留 1 个，剩下的给长提示的 prefill（切块）；“不切块”就是一步做完整段 prefill。
 // 上图固定是“不切块”，下图是选中的预算，时间轴相同。每一格是一步，宽度 = 这一步的耗时；琥珀色的步里带着 prefill。
-// 下面一排小竖线是某个 decode 请求每生成 1 个 token 的时刻，竖线之间的间隔就是它的 TPOT。
+// 下面一排小竖线是某个 decode 请求每生成 1 个 token 的时刻，竖线之间的间隔就是一次 ITL。
 interface Props { title?: string; caption?: string }
 const { title = '长提示插进来：切块前后', caption } = Astro.props;
 ---
@@ -39,7 +39,7 @@ const { title = '长提示插进来：切块前后', caption } = Astro.props;
     const pIn = fig.querySelector<HTMLInputElement>('[data-p]')!;
     function chart(name: string, r: ReturnType<typeof run>, T: number) {
       const Lx = 8, Rx = 592, sc = (Rx - Lx) / T, H = 92;
-      let s = `<svg class="ai-tl-svg" viewBox="0 0 600 ${H}"><text class="ai-np-ptitle" x="${Lx}" y="12">${name}：长提示的 TTFT ${r.ttft.toFixed(1)} ms，decode 请求最长的 TPOT ${r.worst.toFixed(1)} ms</text>`;
+      let s = `<svg class="ai-tl-svg" viewBox="0 0 600 ${H}"><text class="ai-np-ptitle" x="${Lx}" y="12">${name}：长提示的 TTFT ${r.ttft.toFixed(1)} ms，decode 请求最长 ITL ${r.worst.toFixed(1)} ms</text>`;
       let t = r.end; const steps = [...r.steps]; while (t < T) { const ms = stepMs(D, 0, 0); steps.push({ t0: t, ms, pre: 0 }); t += ms; }
       for (const st of steps) {
         if (st.t0 >= T) break;
@@ -48,7 +48,7 @@ const { title = '长提示插进来：切块前后', caption } = Astro.props;
         if (st.t0 + st.ms <= T) s += `<line class="ai-ck-tick" x1="${Lx + (st.t0 + st.ms) * sc}" x2="${Lx + (st.t0 + st.ms) * sc}" y1="56" y2="68"/>`;
       }
       const ft = Lx + r.end * sc;
-      s += `<line class="ai-ck-ft" x1="${ft}" x2="${ft}" y1="18" y2="52"/><text class="ai-al-gl" x="${Math.min(ft + 3, 520)}" y="84">长提示的第 1 个 token</text><text class="ai-al-gl" x="${Lx}" y="84">↑ 每条竖线：某个 decode 请求出了 1 个 token</text>`;
+      s += `<line class="ai-ck-ft" x1="${ft}" x2="${ft}" y1="18" y2="52"/><text class="ai-al-gl" text-anchor="end" x="${Rx}" y="84">末端竖线为长提示首个输出</text><text class="ai-al-gl" x="${Lx}" y="84">↑ 每条竖线：某个 decode 请求出了 1 个 token</text>`;
       return s + '</svg>';
     }
     function draw() {

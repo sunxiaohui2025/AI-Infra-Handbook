@@ -35,7 +35,7 @@ const ANS: [string, number][] = [
       fig.querySelector<HTMLElement>('[data-list]')!.innerHTML = A.map(([t], i) => `<li data-i="${i}" class="${r[i] ? 'is-ok' : 'is-bad'}"><span class="ai-grpo-t">${t}</span><span class="ai-grpo-r">${r[i] ? '✓ 1' : '✗ 0'}</span><span class="ai-grpo-a"><i class="${adv[i] < 0 ? 'is-neg' : ''}" style="width:${(Math.abs(adv[i]) / mx * 50).toFixed(1)}%;${adv[i] < 0 ? 'right:50%' : 'left:50%'}"></i></span><b>${f(adv[i])}</b></li>`).join('');
       const ok = r.filter(Boolean).length;
       fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `8 个里答对 ${ok} 个：平均奖励 ${f(mean)}，标准差 ${f(sd)}。`
-        + (ok === 0 || ok === n ? '<br><b>全对或全错时，每个回答都等于平均，优势全是 0：这道题对训练没有贡献。</b>所以训练题的难度要合适。'
+        + (ok === 0 || ok === n ? '<br><b>全对或全错时，每个奖励都等于均值。分母加了 10⁻⁶，优势全为 0，这组奖励不提供相对偏好信号。</b>所以训练题的难度要合适。'
           : `<br>答对的回答优势 ${f((1 - mean) / sd)}，会被推高（提高生成它的概率）；答错的 ${f((0 - mean) / sd)}，会被压低。答对的越少，每个答对的回答被推得越用力。`)
         + '<br><span class="ai-faint">点任意一个回答，切换它的对错。</span>';
     }

@@ -11,7 +11,7 @@ const { title = '数据从一张卡到另一张卡走哪条路', caption } = Ast
     <div class="ai-gt-pre ai-pc-sets" data-group="p"><button data-v="nv" aria-pressed="true">同机两卡（NVLink）</button><button data-v="pcie" aria-pressed="false">同机两卡（只有 PCIe）</button><button data-v="net" aria-pressed="false">跨机两卡（网络）</button><button data-v="cpu" aria-pressed="false">GPU ↔ CPU 内存</button></div>
     <label class="ai-tl-lr"><span>消息 <b data-mv></b></span><input type="range" min="0" max="6" step="1" value="3" data-m /></label>
   </div>
-  <div data-svg></div>
+  <div class="hw-diagram" data-svg tabindex="0" role="region" aria-label={title}></div>
   <div class="ai-cg-eq" data-eq></div>
   {caption && <figcaption class="ai-fig-cap">{caption}</figcaption>}
 </figure>
@@ -19,8 +19,8 @@ const { title = '数据从一张卡到另一张卡走哪条路', caption } = Ast
 <script>
   const MS = [8e3, 64e3, 1e6, 16e6, 256e6, 1e9, 16e9];
   const PATHS: Record<string, { segs: [string, number][]; a: number; hl: string[]; note: string }> = {
-    nv: { segs: [['NVLink → NVSwitch → NVLink', 450e9]], a: 3e-6, hl: ['g0', 'nvs0', 'g1'], note: '同一台机器里，8 张卡都接在 NVSwitch 上，任意两张卡之间都是满带宽。张量并行的 All-Reduce 就走这里（第 105 讲）。' },
-    pcie: { segs: [['GPU → PCIe 交换芯片', 64e9], ['PCIe 交换芯片 → GPU', 64e9]], a: 5e-6, hl: ['g0', 'pcie0', 'g1'], note: '没有 NVLink 的机器（比如消费级显卡、一些推理卡），卡与卡之间只能走 PCIe，带宽只有 NVLink 的七分之一。' },
+    nv: { segs: [['NVLink → NVSwitch → NVLink', 450e9]], a: 3e-6, hl: ['g0', 'nvs0', 'g1'], note: '同一台机器里，8 张卡都接在 NVSwitch 上，每卡所有目的地共享 450 GB/s 单向预算。张量并行的 All-Reduce 就走这里（第 105 讲）。' },
+    pcie: { segs: [['GPU → PCIe 交换芯片', 64e9], ['PCIe 交换芯片 → GPU', 64e9]], a: 5e-6, hl: ['g0', 'pcie0', 'g1'], note: '假设支持 PCIe P2P 直传，带宽只有 NVLink 的七分之一。' },
     net: { segs: [['GPU → PCIe → 网卡', 64e9], ['网卡 → 交换机 → 网卡（400 Gb/s）', 50e9], ['网卡 → PCIe → GPU', 64e9]], a: 6e-6, hl: ['g0', 'pcie0', 'nic0', 'sw', 'nic1', 'pcie1', 'g8'], note: '跨机时，数据经 PCIe 到网卡，经网络交换机到对方的网卡，再经 PCIe 进对方的 GPU。用 GPUDirect RDMA 时网卡直接读写 GPU 显存，不经过 CPU 内存中转。瓶颈是网卡的 50 GB/s。' },
     cpu: { segs: [['GPU → PCIe → CPU 内存', 64e9]], a: 5e-6, hl: ['g0', 'pcie0', 'cpu0'], note: 'KV Cache 卸载到 CPU 内存（第 113 讲）、加载模型权重，都走这条路。' },
   };
@@ -36,18 +36,26 @@ const { title = '数据从一张卡到另一张卡走哪条路', caption } = Ast
       [0, 1].forEach((n) => {
         const ox = n * 330;
         s += `<rect class="ai-ic-node" x="${ox + 5}" y="5" width="260" height="215" rx="8"/><text class="ai-al-gl" x="${ox + 12}" y="20">服务器 ${n}</text>`;
-        for (let i = 0; i < 8; i++) s += box(`g${n * 8 + i}`, ox + 14 + i * 31, 28, 28, 26, `G${i}`, 'gpu');
+        for (let i = 0; i < 8; i++) s += box(`g${n * 8 + i}`, ox + 14 + i * 31, 28, 28, 26, `G${n * 8 + i}`, 'gpu');
         s += box(`nvs${n}`, ox + 14, 64, 246, 22, 'NVSwitch（每卡 450 GB/s）', 'nvs');
         s += box(`pcie${n}`, ox + 14, 100, 246, 22, 'PCIe 交换芯片（每卡 64 GB/s）', 'pcie');
         s += box(`nic${n}`, ox + 14, 136, 120, 24, '网卡 ×8（400 Gb/s）', 'nic') + box(`cpu${n}`, ox + 140, 136, 120, 24, 'CPU + 内存', 'cpu');
       });
       s += box('sw', 220, 186, 160, 26, '网络交换机（IB / RoCE）', 'nic');
       s += `<line class="ai-ic-w${hl.has('sw') ? ' is-on' : ''}" x1="75" y1="160" x2="220" y2="199"/><line class="ai-ic-w${hl.has('sw') ? ' is-on' : ''}" x1="405" y1="160" x2="380" y2="199"/>`;
-      fig.querySelector<HTMLElement>('[data-svg]')!.innerHTML = s + '</svg>';
+      const routes: Record<string, string> = {
+        nv: 'M28 54V64 M59 64V54',
+        pcie: 'M28 54V58H9V111H14 M260 111H263V58H59V54',
+        net: 'M28 54V58H9V111H14 M75 122V136 M75 160L220 199 M380 199L405 160 M405 136V122 M344 111H339V58H358V54',
+        cpu: 'M28 54V58H9V111H14 M200 122V136',
+      };
+      s += `<path d="${routes[p]}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>`;
+      const dest: Record<string, string> = {nv:'G0 → NVSwitch → G1',pcie:'G0 → PCIe → G1',net:'G0 → 本机网卡 → 网络交换机 → 对端网卡 → G8',cpu:'G0 → PCIe → 主机内存'};
+      fig.querySelector<HTMLElement>('[data-svg]')!.innerHTML = s + '</svg><b>' + dest[p] + '</b>';
       const bott = Math.min(...P.segs.map((x) => x[1])), t = P.a + m / bott;
       fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `路径：${P.segs.map(([n, b]) => `${n}（${b / 1e9} GB/s）`).join(' → ')}。瓶颈 ${bott / 1e9} GB/s。`
         + `<br>传 ${fmtB(m)}：α ${(P.a * 1e6).toFixed(0)} μs + ${fmtB(m)} ÷ ${bott / 1e9} GB/s = <b>${fmtT(t)}</b>（延迟占 ${Math.round(P.a / t * 100)}%）。`
-        + `<br><span class="ai-faint">${P.note}</span>`;
+        + `<br><span class="ai-faint">启动和传输用时相等时，消息为 ${(P.a*bott/1e6).toFixed(2)} MB。${P.note}</span>`;
     }
     mIn.addEventListener('input', draw);
     fig.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-group] [data-v]'); if (!b) return; p = b.dataset.v!; fig.querySelectorAll('[data-group] [data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false')); draw(); });

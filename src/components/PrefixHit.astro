@@ -33,7 +33,7 @@ const { title = '前缀缓存：哪些块可以直接复用', caption } = Astro.
         const chars = Array.from(text), nb = Math.floor(chars.length / B);
         let parent = '', hit = 0, stop = false;
         const hs: string[] = [];
-        for (let i = 0; i < nb; i++) { parent = fnv(parent + '|' + chars.slice(i * B, (i + 1) * B).join('')); hs.push(parent); if (!stop && cache.has(parent)) hit++; else stop = true; }
+        for (let i = 0; i < nb; i++) { parent = fnv(parent + '|' + chars.slice(i * B, (i + 1) * B).join('')); hs.push(parent); if ((i + 1) * B < chars.length && !stop && cache.has(parent)) hit++; else stop = true; }
         hs.forEach((x) => cache.add(x));
         totalTok += chars.length; totalHit += hit * B;
         let row = '';

@@ -65,7 +65,7 @@ const FIELDS: [string, string][] = [['d', '隐藏维度 d'], ['L', '层数 L'], 
       for (const [n, v, how] of rows) h += `<tr><td>${n}</td><td>${fmt(v)}</td><td><span class="ai-mc-bar"><i style="width:${(v / total * 100).toFixed(1)}%"></i></span>${(v / total * 100).toFixed(1)}%</td><td class="ai-faint">${how}</td></tr>`;
       h += `<tr class="is-focus"><td><b>合计</b></td><td><b>${fmt(total)}</b></td><td></td><td>${full(total)} 个</td></tr></tbody></table>`;
       h += `<div class="ai-mc-cards">`
-        + `<div><span>每 token 前向（上下文 ${full(s)}）</span><b>${fmt(tok)}FLOPs</b><small>矩阵乘法 2 × ${fmt(total - emb)} = ${fmt(matmul)}，注意力打分 4·L·s·d = ${fmt(att)}（占 ${(att / tok * 100).toFixed(1)}%）</small></div>`
+        + `<div><span>每 token 前向（上下文 ${full(s)}）</span><b>${fmt(tok)}FLOPs</b><small>矩阵乘法 2 × ${fmt(total - emb)} = ${fmt(matmul)}，打分与加权 4·L·s·d = ${fmt(att)}（占 ${(att / tok * 100).toFixed(1)}%）</small></div>`
         + `<div><span>处理一段 ${full(s)} 个 token 的提示</span><b>${fmt(prefill)}FLOPs</b><small>s × 矩阵乘法 + 因果注意力 2·L·s²·d</small></div>`
         + `<div><span>训练每 token</span><b>≈ ${fmt(6 * total)}FLOPs</b><small>6N：前向 2N + 反向 4N（第 18 讲）</small></div>`
         + `<div><span>权重显存</span><b>${bytes(total * by)}</b><small>${full(total)} × ${by} 字节</small></div>`

@@ -10,7 +10,7 @@ level: 主线
 minutes: 35
 demos: [QuantStepper]
 video: ""
-formula: '对称量化：$scale = \max|x| \div (2^{b-1} - 1)$，$q = \mathrm{round}(x \div scale)$，反量化 $\hat{x} = q \times scale$，误差不超过 $scale \div 2$'
+formula: '对称量化的步长 $\Delta=\max_i|x_i|/(2^{b-1}-1)$。取最近整数 $q_i=\mathrm{round}(x_i/\Delta)$，还原 $\hat x_i=q_i\Delta$。'
 ---
 import PrereqLinks from '../../components/PrereqLinks.astro';
 import QuantStepper from '../../components/QuantStepper.astro';
@@ -28,13 +28,13 @@ import Note from '../../components/Note.astro';
 
 做法分三步：
 
-1. **算 scale**：找出这组数里绝对值最大的那个，让它对应到最大的整数 7。scale = max|x| ÷ 7。
-2. **量化**：每个数除以 scale，四舍五入成整数，q = round(x ÷ scale)。存下来的就是这些整数 q，加上一个 scale。
-3. **反量化**：要用的时候，乘回去，x̂ = q × scale。
+1. **算 scale**。把这组数的最大绝对值放在整数 7 上。相邻格点在原来数轴上的距离就是 %%\Delta=\max_i|x_i|/7%%，代码里叫 `scale`。
+2. **量化**。用 %%q_i=\mathrm{round}(x_i/\Delta)%% 找最近的格点。存下整数和整组共用的步长。
+3. **反量化**。需要原来的数值时，用 %%\hat x_i=q_i\Delta%% 把格点编号换回去。
 
-x̂ 和原来的 x 不完全一样，差别就是**量化误差**。因为取整最多差 0.5，所以误差不超过 scale ÷ 2。
+相邻两点之间，离最近格点最远的地方就是正中间。所以在没有截断、步长精确的情况下，%%|x_i-\hat x_i|\le\Delta/2%%。如果用旧数据定好了最远的格点是 2.31，新来的数却是 4，只能把它截到 2.31。光这一步就差 1.69，半个格子管不到数轴外面。全零组也要单独处理，代码把步长设成 1，所有编号仍然是 0。
 
-一般地，b 比特的对称量化，最大的整数是 2^(b−1) − 1：8 比特是 127，4 比特是 7。
+一般地，本讲用 %%b%% 位时取 %%q_{\max}=2^{b-1}-1%%。INT4 的有符号整数能从 −8 数到 7，为什么只用 −7 到 7？这样正负两侧各七格，零在中间。留下一个编码没用，是这套对称方案的选择。
 
 ## 算一个例子
 
@@ -46,7 +46,9 @@ x̂ 和原来的 x 不完全一样，差别就是**量化误差**。因为取整
 
 位宽再往下，误差急剧变大：INT3 平均误差 0.1362，INT2 只剩 −1、0、1 三个值，8 个数里有 5 个变成了 0，平均误差 0.59，基本不能用了。
 
-**非对称量化。**如果这组数不是围绕 0 对称的（比如都是正数），对称量化会浪费一半的格点。非对称量化把 [最小值, 最大值] 映射到 [0, 2^b − 1]，多存一个**零点** z，表示实数 0 对应哪个整数：scale = (max − min) ÷ (2^b − 1)，q = round(x ÷ scale) + z，反量化 x̂ = (q − z) × scale。上面 8 个数用 INT4 非对称量化，scale = 0.252，z = 6，平均误差 0.064，比对称的 0.0725 小一点，因为 16 个格点都用上了。
+**非对称量化。**如果一组数都是正数，负半轴的格子就浪费了。现在把整数编号改成 0 到 %%2^b-1%%，另存一个编号 %%z%% 表示实数零。把零也纳入待覆盖的范围，下端记作 %%a%%，上端记作 %%c%%。步长是 %%(c-a)/(2^b-1)%%，零点取最接近 %%-a/\Delta%% 的整数。
+
+还用上面的 8 个数。INT4 有 16 个格点，相邻间隔却只有 15 个。所以 %%\Delta=(2.31+1.47)/15=0.252%%，%%z=6%%。0.82 落在第 %%3+6=9%% 号，读回是 %%(9-6)\times0.252=0.756%%。这组的平均误差约 0.064，比对称的 0.0725 小一点。
 
 下面的演示可以一步步看量化的过程。改一改位宽、改一改数字，看格点和误差怎么变。
 
@@ -66,7 +68,7 @@ scale 由最大的那个数决定，这是量化最大的弱点。把上面的 2
 
 代价是要多存 scale。每 128 个 4 比特的权重配一个 16 比特的 scale，平均每个权重多 16 ÷ 128 = 0.125 比特，实际是 4.125 比特。组越小，精度越好，存 scale 的开销越大，128 是常用的折中。
 
-<Note kind="point">量化用 scale 把一组实数映射到少数几个整数格点上：q = round(x ÷ scale)，用时 x̂ = q × scale，误差不超过 scale ÷ 2。scale 由组里最大的数决定，离群值会让格点变稀、其他数的误差变大，所以要让更少的数共用一个 scale（逐通道、逐组）。</Note>
+<Note kind="point">量化用 scale 把一组实数映射到少数几个整数格点上：%%q=\mathrm{round}(x/\Delta)%%，用时 %%\hat x=q\Delta%%，没有截断时误差不超过 %%\Delta/2%%。scale 由组里最大的数决定，离群值会让格点变稀、其他数的误差变大，所以要让更少的数共用一个 scale（逐通道、逐组）。</Note>
 
 ## 量化换来了什么
 
@@ -100,20 +102,21 @@ x = np.array([0.82, -1.47, 0.05, 2.31, -0.66, 1.12, -0.29, 0.94])   # 8 个权�
 def quant_sym(x, bits):
     """对称量化：scale = max|x| / (2^(bits−1) − 1)，q = round(x / scale)，反量化 x̂ = q · scale"""
     qmax = 2 ** (bits - 1) - 1
-    scale = np.abs(x).max() / qmax
+    scale = np.abs(x).max() / qmax or 1.0
     q = np.clip(np.round(x / scale), -qmax, qmax).astype(int)
     return q, scale, q * scale
 
 def quant_asym(x, bits):
     """非对称量化：把 [min, max] 映射到 [0, 2^bits − 1]，多一个零点 z"""
     qmax = 2 ** bits - 1
-    scale = (x.max() - x.min()) / qmax
-    z = int(np.round(-x.min() / scale))
+    lo, hi = min(x.min(), 0), max(x.max(), 0)
+    scale = (hi - lo) / qmax or 1.0
+    z = int(np.round(-lo / scale))
     q = np.clip(np.round(x / scale) + z, 0, qmax).astype(int)
     return q, scale, z, (q - z) * scale
 
 q, s, xh = quant_sym(x, 8)
-print(f"INT8 对称：scale = 2.31 / 127 = {s:.5f}")
+print(f"INT8 对称：scale = {np.abs(x).max():.2f} / 127 = {s:.5f}")
 print("  q  =", q.tolist())
 print("  x̂ =", np.round(xh, 4).tolist())
 print(f"  最大误差 {np.abs(x - xh).max():.4f}（不超过 scale / 2 = {s / 2:.4f}）")
@@ -169,6 +172,6 @@ INT4（每组 128 个）： 4.14 GB，读一遍 ≈ 1.24 ms
 
 ## 回顾
 
-量化用更少的比特表示一个数：选一个 scale 把一组实数缩放到整数范围里，取整存下来，用的时候乘回去。对称量化 scale = max|x| ÷ (2^(b−1) − 1)，误差不超过 scale ÷ 2；非对称量化多一个零点，能用满所有的格点。8 个示例权重用 INT8 量化，最大误差 0.0077；INT4 平均误差 0.0725；INT2 基本不能用。离群值会拉大 scale、毁掉同组的其他数，所以要逐通道、逐组量化，每组 128 个时实际约 4.125 比特。Llama-3-8B 的权重从 BF16 的 16.06 GB 降到 INT4 的 4.14 GB，decode 读一遍从 4.79 ms 降到 1.24 ms。
+量化用更少的比特表示一个数：选一个 scale 把一组实数缩放到整数范围里，取整存下来，用的时候乘回去。对称量化 %%\Delta=\max_i|x_i|/(2^{b-1}-1)%%，没有截断时误差不超过 %%\Delta/2%%；非对称量化多一个零点，能用满所有的格点。8 个示例权重用 INT8 量化，最大误差 0.0077；INT4 平均误差 0.0725；INT2 基本不能用。离群值会拉大 scale、毁掉同组的其他数，所以要逐通道、逐组量化，每组 128 个时实际约 4.125 比特。Llama-3-8B 的权重从 BF16 的 16.06 GB 降到 INT4 的 4.14 GB，decode 读一遍从 4.79 ms 降到 1.24 ms。
 
 逐组量化能缓解离群值，但 4 比特的格点终究很粗，直接四舍五入（RTN）在一些模型上会掉不少精度。能不能在取整的时候“聪明”一点，让误差落在不那么重要的地方？下一讲：**权重量化：GPTQ 与 AWQ**。

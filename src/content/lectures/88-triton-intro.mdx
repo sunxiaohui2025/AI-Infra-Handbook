@@ -78,9 +78,11 @@ def rmsnorm(x_ptr, w_ptr, out_ptr, d, eps, BLOCK: tl.constexpr):
     mask = cols < d
     x = tl.load(x_ptr + row * d + cols, mask=mask, other=0.0).to(tl.float32)
     r = x * tl.rsqrt(tl.sum(x * x) / d + eps)     # tl.sum：整块求和
-    w = tl.load(w_ptr + cols, mask=mask)
+    w = tl.load(w_ptr + cols, mask=mask, other=0.0)
     tl.store(out_ptr + row * d + cols, r * w, mask=mask)
 ```
+
+假设行宽只有 6，取 8 个槽，输入六个数都是 1。末尾两个槽读成零，平方和仍为 6。求平均要除以真实行宽 6，若除以块宽 8，就会算成 0.75。再乘归一化系数时，每个有效元素都跟着错。这里假设输入按行紧密排布，带步长的切片还要传入行跨度。
 
 网格就是行数（token 数）。`other=0.0` 让越界的位置读成 0，不影响平方和。`tl.sum` 是块内归约，CUDA 里要自己写 warp 内的规约和共享内存里的规约，这里一行搞定。计算前转成 FP32，是为了平方和不溢出、不丢精度。
 
@@ -99,13 +101,19 @@ def matmul(a_ptr, b_ptr, c_ptr, M, N, K,
     rk = tl.arange(0, BK)
     acc = tl.zeros((BM, BN), dtype=tl.float32)           # 累加器
     for k in range(0, K, BK):                            # 沿 K 方向一块一块地走
-        a = tl.load(a_ptr + rm[:, None] * stride_am + (k + rk)[None, :] * stride_ak)
-        b = tl.load(b_ptr + (k + rk)[:, None] * stride_bk + rn[None, :] * stride_bn)
-        acc += tl.dot(a, b)                              # 小块矩阵乘法，编译器交给 Tensor Core
-    tl.store(c_ptr + rm[:, None] * stride_cm + rn[None, :] * stride_cn, acc)
+        kk = k + rk
+        a = tl.load(a_ptr + rm[:, None] * stride_am + kk[None, :] * stride_ak,
+                    mask=(rm[:, None] < M) & (kk[None, :] < K), other=0.0)
+        b = tl.load(b_ptr + kk[:, None] * stride_bk + rn[None, :] * stride_bn,
+                    mask=(kk[:, None] < K) & (rn[None, :] < N), other=0.0)
+        acc += tl.dot(a, b)                              # 小块矩阵乘法，合适的类型、布局和设备可用 Tensor Core
+    tl.store(c_ptr + rm[:, None] * stride_cm + rn[None, :] * stride_cn, acc,
+             mask=(rm[:, None] < M) & (rn[None, :] < N))
 ```
 
-（为了简洁，这里假设 M、N、K 都是块大小的整数倍，省略了 mask。）`rm[:, None]` 和 `rn[None, :]` 是 NumPy 式的广播，拼出一个 BM × BK 的二维下标块；stride 是每一维相邻元素在内存里隔了多少个元素。`tl.dot` 是块与块的矩阵乘法，编译器把它变成 Tensor Core 指令，并自动安排共享内存。
+`rm[:, None]` 把行号排成一列，`kk[None, :]` 把归约下标排成一行。广播相加就得到 %%B_M\times B_K%% 个地址。比如按行紧排的矩阵有 70 列，第 2 行、第 5 列从起点数是 %%2\times70+5=145%% 个元素。这里的 stride 数元素，指针类型负责换算成字节。
+
+如果 %%K=70%%、%%B_K=32%%，第三次循环的下标从 64 到 95，只有前 6 项有效。两边越界的输入都填零，乘加结果不受影响。输出边缘却不能把零写到矩阵外面，所以 `tl.store` 还要用行列掩码。网格沿两轴分别向上取整，参见 [Triton 矩阵乘法教程](https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html)。
 
 块大小选多少最快，取决于矩阵的形状和硬件。Triton 提供 `@triton.autotune`：列出几组候选的块大小、warp 数（`num_warps`）、流水线级数（`num_stages`，即提前搬几块数据，让搬运和计算重叠），第一次运行时逐个试，选最快的那组记下来。
 

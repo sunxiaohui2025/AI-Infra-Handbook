@@ -14,7 +14,7 @@ const TPL: [string, 0 | 1, string][] = [
   ['<|start_header_id|>user<|end_header_id|>', 0, '角色标记：用户'],
   ['用一句话解释什么是梯度下降。', 0, '用户的问题'],
   ['<|eot_id|>', 0, '这一轮结束'],
-  ['<|start_header_id|>assistant<|end_header_id|>', 0, '角色标记：助手（从这里开始由模型生成）'],
+  ['<|start_header_id|>assistant<|end_header_id|>', 0, '助手标记，属于提示'],
   ['沿着损失下降最快的方向，一小步一小步地调整参数。', 1, '助手的回答：算损失'],
   ['<|eot_id|>', 1, '回答结束：也算损失，模型要学会在这里停下'],
 ];
@@ -39,8 +39,8 @@ const TPL: [string, 0 | 1, string][] = [
     function draw() {
       fig.querySelectorAll<HTMLElement>('.ai-sft-tok').forEach((el) => el.classList.toggle('is-loss', !mask.checked || el.dataset.m === '1'));
       fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = mask.checked
-        ? '绿色的部分算损失：模型只学“看到这样的提示，该怎么回答”。系统提示和用户的问题是给定的输入，不需要模型学着去生成它们。'
-        : '不加遮挡时，整段都算损失：模型也会学着生成用户的问题和系统提示，这既浪费训练，也可能让它学会“替用户说话”。';
+        ? '绿色标出要预测的目标。读完助手标记，就要预测回答的第一个 token。提示仍然参与计算。'
+        : '取消屏蔽后，系统提示和用户问题也成为预测目标，回答在总损失里的占比随之降低。';
       fig.querySelector<HTMLElement>('[data-tbl]')!.innerHTML = `<thead><tr><th>前缀</th><th>微调前（最可能的两个）</th><th>微调后</th></tr></thead><tbody>`
         + C.ctx.map((c: string[], i: number) => `<tr><td>${c.join(' ')}</td><td>${top(C.before[i])}</td><td><b>${top(C.after[i])}</b></td></tr>`).join('') + '</tbody>';
     }

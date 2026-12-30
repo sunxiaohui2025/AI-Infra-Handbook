@@ -23,16 +23,16 @@ const { title = '上下文越长，差距越大', caption } = Astro.props;
   function init(fig: HTMLElement) {
     let d = 128, r = 8;
     function draw() {
-      const n0 = 2 ** 8, n1 = 2 ** 20, L = 56, R = 548, T = 14, B = 200;
+      const n0 = 2 ** 5, n1 = 2 ** 20, L = 56, R = 548, T = 14, B = 200;
       const soft = (n: number) => n * d, lin = () => d * d, mix = (n: number) => (soft(n) + (r - 1) * lin()) / r;
       const lo = Math.log10(Math.min(lin(), soft(n0)) / 2), hi = Math.log10(soft(n1) * 2);
-      const X = (n: number) => L + (Math.log2(n) - 8) / 12 * (R - L), Y = (v: number) => B - (Math.log10(v) - lo) / (hi - lo) * (B - T);
-      const ns = Array.from({ length: 61 }, (_, i) => 2 ** (8 + i * 0.2));
+      const X = (n: number) => L + (Math.log2(n) - 5) / 15 * (R - L), Y = (v: number) => B - (Math.log10(v) - lo) / (hi - lo) * (B - T);
+      const ns = Array.from({ length: 61 }, (_, i) => 2 ** (5 + i * 0.25));
       const path = (f: (n: number) => number, cls: string) => `<path class="${cls}" d="${ns.map((n, i) => `${i ? 'L' : 'M'}${X(n).toFixed(1)} ${Y(f(n)).toFixed(1)}`).join(' ')}"/>`;
       let s = '<g class="ai-vp-grid">';
-      for (let p = 8; p <= 20; p += 2) s += `<line x1="${X(2 ** p)}" y1="${T}" x2="${X(2 ** p)}" y2="${B}"/>`;
+      for (let p = 6; p <= 20; p += 2) s += `<line x1="${X(2 ** p)}" y1="${T}" x2="${X(2 ** p)}" y2="${B}"/>`;
       s += '</g><g class="ai-vp-tick">';
-      for (let p = 8; p <= 20; p += 2) s += `<text x="${X(2 ** p)}" y="${B + 14}" text-anchor="middle">${2 ** p >= 1024 ? 2 ** p / 1024 + 'K' : 2 ** p}</text>`;
+      for (let p = 6; p <= 20; p += 2) s += `<text x="${X(2 ** p)}" y="${B + 14}" text-anchor="middle">${2 ** p >= 1024 ? 2 ** p / 1024 + 'K' : 2 ** p}</text>`;
       s += `<text x="${L - 4}" y="${T + 8}" text-anchor="end">多</text><text x="${L - 4}" y="${B}" text-anchor="end">少</text></g>`;
       s += path(soft, 'ai-cx-soft') + path(() => lin(), 'ai-cx-lin') + path(mix, 'ai-cx-mix');
       s += `<line class="ai-al-zl" x1="${X(d)}" y1="${T}" x2="${X(d)}" y2="${B}"/><text class="ai-al-gl" x="${X(d) + 4}" y="${T + 10}">n = d = ${d}</text>`;
@@ -40,8 +40,8 @@ const { title = '上下文越长，差距越大', caption } = Astro.props;
       s += `<text class="ai-al-gl" x="${R}" y="${B - 4}" text-anchor="end">上下文长度 n →</text>`;
       fig.querySelector('[data-svg]')!.innerHTML = s;
       const n = 131072;
-      fig.querySelector('[data-eq]')!.innerHTML = `生成一个新 token 时，每层每头注意力的代价（同时也正比于要存的东西）：n = ${n.toLocaleString()} 时，普通注意力 ${sci(soft(n))}，线性 ${sci(lin())}，差 ${Math.round(soft(n) / lin())} 倍；混合（每 ${r} 层 1 层普通）是普通注意力的 1/${(soft(n) / mix(n)).toFixed(1)}。`
-        + `<br><span class="ai-faint">上下文短于 d（${d}）时，线性注意力反而更贵；越长，它的优势越大。混合架构的总代价主要由那几层普通注意力决定。</span>`;
+      fig.querySelector('[data-eq]')!.innerHTML = `生成一个新 token 时，只比较每层每头的运算主项，忽略常数和投影开销：n = ${n.toLocaleString()} 时，普通注意力 ${sci(soft(n))}，线性 ${sci(lin())}，差 ${Math.round(soft(n) / lin())} 倍；混合（每 ${r} 层 1 层普通）是普通注意力的 1/${(soft(n) / mix(n)).toFixed(1)}。`
+        + `<br><span class="ai-faint">上下文短于 d（${d}）时，图中 d² 大于 n·d；越长，它的优势越大。这里的倍数不能直接当作实测加速比。</span>`;
     }
     fig.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-group] [data-v]');

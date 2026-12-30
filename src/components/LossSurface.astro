@@ -21,7 +21,7 @@ const {
   start = mode === '1d' ? [0, 1.1] : data === 'reg' ? [-0.5, -2] : [-0.5, 2], noise = false, caption,
 } = Astro.props;
 const { title = mode === '1d' ? '只调一个参数 w：沿着斜率的反方向走' : opts.length > 1 ? '同一个曲面，三种优化器' : '在 loss 曲面上一步步往下走' } = Astro.props;
-const NAME = { gd: opts.length > 1 ? 'SGD' : '梯度下降', momentum: 'Momentum', adam: 'Adam' };
+const NAME = { gd: opts.length > 1 ? 'GD' : '梯度下降', momentum: 'Momentum', adam: 'Adam' };
 const lrMax = mode === '1d' ? 0.35 : data === 'reg' ? 0.3 : 0.08;
 ---
 <figure class="ai-gt ai-ls" data-losssurf data-cfg={JSON.stringify({ data, mode, opts, start })}>
@@ -62,7 +62,7 @@ const lrMax = mode === '1d' ? 0.35 : data === 'reg' ? 0.3 : 0.08;
     const BSTAR = cfg.data === 'reg' ? 1.1 : -2.1;
     const is1d = cfg.mode === '1d';
     const opts: Opt[] = cfg.opts;
-    const NAME: Record<Opt, string> = { gd: opts.length > 1 ? 'SGD' : '梯度下降', momentum: 'Momentum', adam: 'Adam' };
+    const NAME: Record<Opt, string> = { gd: opts.length > 1 ? 'GD' : '梯度下降', momentum: 'Momentum', adam: 'Adam' };
     const svg = fig.querySelector<SVGSVGElement>('svg')!;
     const read = fig.querySelector<HTMLElement>('[data-read]')!;
     const countEl = fig.querySelector<HTMLElement>('[data-count]')!;
@@ -157,6 +157,11 @@ const lrMax = mode === '1d' ? 0.35 : data === 'reg' ? 0.3 : 0.08;
     }
 
     function draw() {
+      if (opts.length > 1) {
+        NAME.gd = noiseEl?.checked ? 'SGD' : 'GD';
+        const label = fig.querySelector('.ai-ls-legend .is-gd');
+        if (label) label.textContent = NAME.gd;
+      }
       const lr = lrIn ? parseFloat(lrIn.value) : 0;
       if (lrIn) fig.querySelector('[data-v="lr"]')!.textContent = fmt(lr);
       if (alrIn) fig.querySelector('[data-v="alr"]')!.textContent = fmt(parseFloat(alrIn.value), 2);

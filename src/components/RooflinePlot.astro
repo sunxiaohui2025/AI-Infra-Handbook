@@ -1,10 +1,10 @@
 ---
-// Roofline 图（对数坐标）。能达到的速度 = min(峰值算力, 算术强度 × 带宽)。默认数据与第 62 讲的代码相同。
+// Roofline 图（对数坐标）。速度上限 = min(峰值算力, 算术强度 × 带宽)。默认数据与第 62 讲的代码相同。
 // props：gpus = [[名字, 峰值 FLOPS, 带宽 字节/秒], ...]；points = [[名字, 算术强度, 实测 FLOPS（可省略）], ...]。
 // 有实测值的点画成实心，并标出达到了屋顶的几成；没有实测值的点画在屋顶上。
 // 读者可以：选显卡；拖算术强度看落在哪个区；拖批大小，看线性层的点怎么从带宽区移到算力区。
-interface Props { title?: string; caption?: string; gpus?: [string, number, number][]; points?: [string, number, number?][]; batch?: boolean }
-const { title = 'Roofline：卡在算力还是带宽', caption, batch = true,
+interface Props { title?: string; caption?: string; gpus?: [string, number, number][]; points?: [string, number, number?][]; measurements?: boolean; batch?: boolean }
+const { title = 'Roofline：卡在算力还是带宽', caption, measurements = false, batch = !measurements,
   gpus = [['H100', 989e12, 3.35e12], ['A100', 312e12, 2.04e12], ['B200', 2250e12, 8e12]],
   points = [['逐元素运算', 0.25], ['decode 注意力（MHA）', 1], ['decode 注意力（GQA×4）', 4], ['4096 token 的线性层', 1792]] } = Astro.props;
 ---
@@ -13,9 +13,14 @@ const { title = 'Roofline：卡在算力还是带宽', caption, batch = true,
   <div class="ai-tl-ctl">
     <div class="ai-gt-pre ai-pc-sets" data-group="g"></div>
     <label class="ai-tl-lr"><span>算术强度 = <b data-av></b></span><input type="range" min="-1" max="4" step="0.05" value="2" data-a /></label>
-    {batch && <label class="ai-tl-lr"><span>线性层的 token 数 = <b data-bv></b></span><input type="range" min="0" max="12" step="1" value="5" data-b /></label>}
+    {batch && <label class="ai-tl-lr"><span>线性层的 token 数 = <b data-bv></b></span><input type="range" min="1" max="4096" step="1" value="32" data-b /></label>}
   </div>
-  <div data-svg></div>
+  {measurements && <label data-import>粘贴 spark.json 内容（秒，仅在本页计算）
+    <textarea style="display:block;width:100%;box-sizing:border-box" rows="3" data-times spellcheck="false"></textarea>
+    <span role="status" data-result></span>
+  </label>}
+  <div class="hw-diagram" data-svg tabindex="0" role="region" aria-label={title}></div>
+  <div data-legend style="font-size:0.9em"></div>
   <div class="ai-cg-eq" data-eq></div>
   {caption && <figcaption class="ai-fig-cap">{caption}</figcaption>}
 </figure>
@@ -27,26 +32,65 @@ const { title = 'Roofline：卡在算力还是带宽', caption, batch = true,
     const grp = fig.querySelector<HTMLElement>('[data-group="g"]')!;
     grp.innerHTML = G.length > 1 ? G.map((g, i) => `<button data-v="${i}" aria-pressed="${i === 0}">${g[0]}</button>`).join('') : '';
     const aIn = fig.querySelector<HTMLInputElement>('[data-a]')!, bIn = fig.querySelector<HTMLInputElement>('[data-b]');
+    const input = fig.querySelector<HTMLTextAreaElement>('[data-times]');
+    const format = (v: number) => Number(v.toPrecision(4)).toString();
     function draw() {
       const [gname, F, BW] = G[gi], ai = 10 ** Number(aIn.value), ridge = F / BW;
       fig.querySelector('[data-av]')!.textContent = ai >= 10 ? ai.toFixed(0) : ai.toFixed(2);
-      const X = (v: number) => 60 + ((Math.log10(v) + 1) / 5) * 520, Y = (v: number) => 210 - ((Math.log10(v) - 11) / (16 - 11)) * 195;
-      let s = '<svg class="ai-tl-svg" viewBox="0 0 600 240">';
-      for (let e = -1; e <= 4; e++) s += `<line class="ai-bc-grid" x1="${X(10 ** e)}" x2="${X(10 ** e)}" y1="15" y2="210"/><text class="ai-al-gl" x="${X(10 ** e)}" y="224" text-anchor="middle">${10 ** e}</text>`;
-      for (let e = 11; e <= 16; e++) s += `<line class="ai-bc-grid" x1="60" x2="580" y1="${Y(10 ** e)}" y2="${Y(10 ** e)}"/><text class="ai-al-gl" x="54" y="${Y(10 ** e) + 3}" text-anchor="end">${e === 12 ? '1 T' : e === 15 ? '1 P' : e === 13 ? '10 T' : e === 14 ? '100 T' : e === 16 ? '10 P' : '0.1 T'}</text>`;
-      s += `<text class="ai-al-gl" x="320" y="238" text-anchor="middle">算术强度（FLOPs / 字节，对数）</text>`;
+      const X = (v: number) => 60 + ((Math.log10(v) + 1) / 5) * 520, Y = (v: number) => 210 - ((Math.log10(v) - 10) / (16 - 10)) * 195;
+      let s = '<svg class="ai-tl-svg" viewBox="0 -5 610 260">';
+      for (let e = -1; e <= 4; e++) s += `<line class="ai-bc-grid" x1="${X(10 ** e)}" x2="${X(10 ** e)}" y1="15" y2="210"/><text class="ai-al-gl" x="${X(10 ** e)}" y="229" text-anchor="middle">${10 ** e}</text>`;
+      for (let e = 10; e <= 16; e++) s += `<line class="ai-bc-grid" x1="60" x2="580" y1="${Y(10 ** e)}" y2="${Y(10 ** e)}"/><text class="ai-al-gl" x="46" y="${Y(10 ** e) + 3}" text-anchor="end">${e === 12 ? '1 T' : e === 15 ? '1 P' : e === 13 ? '10 T' : e === 14 ? '100 T' : e === 16 ? '10 P' : e === 11 ? '0.1 T' : '0.01 T'}</text>`;
+      s += `<text class="ai-al-gl" x="320" y="249" text-anchor="middle">算术强度（FLOPs / 字节，对数）</text>`;
       G.forEach(([, f, bw], i) => { const r = f / bw; s += `<polyline class="ai-rl-roof${i === gi ? ' is-on' : ''}" points="${X(0.1)},${Y(0.1 * bw)} ${X(r)},${Y(f)} ${X(1e4)},${Y(f)}"/>`; });
-      s += `<line class="ai-rl-ridge" x1="${X(ridge)}" x2="${X(ridge)}" y1="${Y(F)}" y2="210"/><text class="ai-al-gl" x="${X(ridge) + 4}" y="${Y(F) + 14}">屋脊点 ${ridge.toFixed(0)}</text>`;
+      s += `<line class="ai-rl-ridge" x1="${X(ridge)}" x2="${X(ridge)}" y1="${Y(F)}" y2="210"/>`;
+      s += `<text class="ai-al-gl" x="60" y="11">吞吐（FLOP/s）</text>`;
       const pts = P.map(([n, a, m]) => [n, a, m] as [string, number, number | undefined]);
-      if (hasB && bIn) { const b = 2 ** Number(bIn.value); fig.querySelector('[data-bv]')!.textContent = String(b); const fl = 2 * b * 4096 * 14336, by = 2 * (4096 * 14336 + b * 4096 + b * 14336); pts.push([`线性层，${b} 个 token`, fl / by, undefined]); }
-      pts.forEach(([n, a, m], i) => { const roof = Math.min(F, a * BW), y = m ? Y(m) : Y(roof); s += `<circle class="${m ? 'ai-rl-meas' : 'ai-rl-pt'}${i === pts.length - 1 && hasB ? ' is-b' : ''}" cx="${X(a)}" cy="${y}" r="5"><title>${n}</title></circle><text class="ai-al-gl" x="${X(a) + 7}" y="${y - 6 - (i % 2) * 9}">${n}</text>`; });
+      if (input) {
+        fig.querySelector<HTMLElement>('[data-import]')!.hidden = gi !== 0;
+        const status = fig.querySelector<HTMLElement>('[data-result]')!;
+        status.textContent = '';
+        if (!gi && input.value.trim()) {
+          try {
+            const times = JSON.parse(input.value);
+            const keys = ['拷贝 4 GB', ...P.map(([name]) => name)];
+            if (!times || !Object.keys(times).length || !Object.keys(times).every(key =>
+              keys.includes(key) && Number.isFinite(times[key]) && times[key] > 0 && Number.isFinite(8e9/times[key]))) throw Error();
+            for (const pt of pts) {
+              const t = times[pt[0]];
+              if (!t) continue;
+              const b = Number(pt[0].match(/，(\d+) 个 token/)?.[1]);
+              pt[2] = (b ? 2*b*4096*14336 : 2*4096**3) / t;
+            }
+            status.textContent = times[keys[0]] ? `拷贝有效带宽 ${format(8/times[keys[0]])} GB/s` : '已载入计时数据';
+          } catch { status.textContent = '请粘贴脚本生成的 JSON，时间应为大于零的秒数。'; }
+        }
+      }
+      if (hasB && bIn) { const b = Number(bIn.value); fig.querySelector('[data-bv]')!.textContent = String(b); const fl = 2 * b * 4096 * 14336, by = 2 * (4096 * 14336 + b * 4096 + b * 14336); pts.push([`线性层，${b} 个 token`, fl / by, undefined]); }
+      const legend: string[] = [];
+      pts.forEach(([name, intensity, measured], i) => {
+        const roof = Math.min(F, intensity*BW), x = X(intensity), y = Y(roof);
+        const active = hasB && i === pts.length - 1;
+        const close = hasB && !active && Math.abs(X(pts[pts.length-1][1])-x) < 10;
+        const label = active ? '◆' : String(i+1);
+        if (!close) {
+          s += `<circle class="ai-rl-pt${active ? ' is-b' : ''}" cx="${x}" cy="${y}" r="5"><title>${name}</title></circle>`;
+          s += `<text class="ai-al-gl" text-anchor="middle" x="${x}" y="${y-10}">${label}</text>`;
+        }
+        const onScale = measured && measured >= 1e10 && measured <= 1e16;
+        if (onScale) s += `<circle class="ai-rl-meas" cx="${x}" cy="${Y(measured!)}" r="3.5"><title>${name} 实测</title></circle>`;
+        const actual = measured ? `，实测 ${format(measured/1e12)} TFLOPS（${format(100*measured/roof)}%${onScale ? '' : '，超出图示范围'}）` : '';
+        legend.push(`${label} ${name}${close ? '（靠近 ◆）' : ''} · 强度 ${format(intensity)} · 上限 ${format(roof/1e12)} TFLOPS${actual}`);
+      });
+      fig.querySelector<HTMLElement>('[data-legend]')!.innerHTML = legend.join('<br>');
       const perf = Math.min(F, ai * BW);
       s += `<circle class="ai-bc-dot" cx="${X(ai)}" cy="${Y(perf)}" r="4"/><line class="ai-rl-cur" x1="${X(ai)}" x2="${X(ai)}" y1="${Y(perf)}" y2="210"/>`;
       fig.querySelector<HTMLElement>('[data-svg]')!.innerHTML = s + '</svg>';
-      const meas = pts.filter((p) => p[2]).map(([n, a, m]) => `${n}：实测 ${(m! / 1e12).toFixed(1)} TFLOPS，屋顶 ${(Math.min(F, a * BW) / 1e12).toFixed(1)}，达到 ${Math.round(m! / Math.min(F, a * BW) * 100)}%`).join('；');
-      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `${gname}：峰值 ${(F / 1e12).toFixed(0)} TFLOPS，带宽 ${(BW / 1e12).toFixed(2)} TB/s，屋脊点 ${ridge.toFixed(0)} FLOPs/字节。`
-        + `<br>算术强度 ${ai >= 10 ? ai.toFixed(0) : ai.toFixed(2)}：最多 min(${(F / 1e12).toFixed(0)}, ${ai >= 10 ? ai.toFixed(0) : ai.toFixed(2)} × ${(BW / 1e12).toFixed(2)}) = <b>${(perf / 1e12).toFixed(1)} TFLOPS</b>（峰值的 ${(perf / F * 100).toFixed(1)}%），${ai < ridge ? '在屋脊点左边，卡在<b>带宽</b>上' : '在屋脊点右边，卡在<b>算力</b>上'}。`
-        + (meas ? `<br>${meas}` : '') + '<br><span class="ai-faint">斜线是带宽的屋顶（强度 × 带宽），水平线是算力的屋顶；两者的交点是屋脊点。</span>';
+
+      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `${gname}：峰值 ${(F / 1e12).toFixed(0)} TFLOPS，带宽 ${format(BW/1e12)} TB/s，屋脊点 ${ridge.toFixed(0)} FLOPs/字节。`
+        + `<br>游标强度 ${format(ai)}，上限 <b>${format(perf/1e12)} TFLOPS</b>，由${ai < ridge ? '带宽' : '算力'}限制。`
+        + (hasB ? `<br>◆ 为 4096 × 14336 线性层，至少 ${Math.floor(ridge/(1-ridge*(1/4096+1/14336)))+1} 行越过屋脊。` : '');
+
     }
     fig.addEventListener('input', draw);
     fig.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-group="g"] [data-v]'); if (!b) return; gi = Number(b.dataset.v); grp.querySelectorAll('[data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false')); draw(); });

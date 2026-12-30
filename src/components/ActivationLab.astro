@@ -126,7 +126,8 @@ const NAME: Record<Act, string> = { none: '不加激活', step: '阶跃', relu: 
       s += `<path class="ai-al-f" d="${path(f, -4, 4, X, Y, y0, y1)}"/>`;
       // 切线
       const fz = f(z), k = df(z);
-      if (act !== 'step' || Math.abs(z) > 0.05) s += `<line class="ai-al-tan" x1="${X(z - 1)}" y1="${Y(fz - k)}" x2="${X(z + 1)}" y2="${Y(fz + k)}"/>`;
+      const corner = z === 0 && (act === 'step' || act === 'relu');
+      if (!corner && (act !== 'step' || Math.abs(z) > 0.05)) s += `<line class="ai-al-tan" x1="${X(z - 1)}" y1="${Y(fz - k)}" x2="${X(z + 1)}" y2="${Y(fz + k)}"/>`;
       s += `</g><line class="ai-al-zl" x1="${X(z)}" y1="${T}" x2="${X(z)}" y2="${B}"/><circle class="ai-np-dot" cx="${X(z)}" cy="${Y(fz)}" r="5"/>`;
       s += `<text class="ai-al-lab" x="${L + 6}" y="${T + 12}"><tspan class="c-accent">— f(z)</tspan>　<tspan class="c-key">- - 斜率 f′(z)</tspan></text>`;
       svg.innerHTML = s;
@@ -135,11 +136,11 @@ const NAME: Record<Act, string> = { none: '不加激活', step: '阶跃', relu: 
       let h = `<div class="ai-vp-row"><span>函数值</span><div>${FORM[act](fmt(z), par(z))} = <b class="c-accent">${fmt(fz, 3)}</b></div></div>`;
       if (act === 'gelu') h += `<div class="ai-vp-row"><span></span><div>Φ(${zs}) = ${fmt(Phi(z), 3)}：标准正态分布小于 z 的概率</div></div>`;
       if (act === 'silu') h += `<div class="ai-vp-row"><span></span><div>σ(${zs}) = ${fmt(sig(z), 3)}：Sigmoid，把 z 压到 0 和 1 之间</div></div>`;
-      h += `<div class="ai-vp-row"><span>斜率</span><div>f′(${zs}) = <b class="c-key">${fmt(k, 3)}</b></div></div>`;
+      h += corner ? '<div class="ai-vp-row"><span>斜率</span><div>零点不可导</div></div>' : `<div class="ai-vp-row"><span>斜率</span><div>f′(${zs}) = <b class="c-key">${fmt(k, 3)}</b></div></div>`;
       const note: Record<Act, string> = {
         none: '一条直线：斜率处处是 1。',
-        step: '斜率处处是 0（z = 0 处是一个跳变）：参数小改动，输出没反应。',
-        relu: z > 0 ? 'z > 0：原样放行，斜率 1。' : 'z ≤ 0：一律变成 0，斜率也是 0。',
+        step: '除 0 处跳变外，两边的斜率都是 0。',
+        relu: z === 0 ? '左侧斜率 0，右侧斜率 1。本课反向传播在这里取 0。' : z > 0 ? 'z > 0：原样放行，斜率 1。' : 'z < 0：一律变成 0，斜率也是 0。',
         gelu: z < 0 ? '负的一侧不是一刀切成 0，而是平滑地压下去，在 z ≈ −0.75 处最低（约 −0.17）。' : '正的一侧越来越接近 y = z，斜率接近 1。',
         silu: z < 0 ? '和 GELU 很像，负的一侧更深一点，在 z ≈ −1.28 处最低（约 −0.28）。' : '正的一侧越来越接近 y = z。',
         sigmoid: '输出总在 0 和 1 之间；z 离 0 远了，曲线变平，斜率接近 0。',

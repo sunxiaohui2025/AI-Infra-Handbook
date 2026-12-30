@@ -3,7 +3,7 @@
 // 每层 12 个 kernel，耗时按 Roofline 估算（矩阵乘法按带宽的 80%，每个 kernel 另有约 3 μs 固定开销）；CPU 每发射一个约 8 μs。
 // 两行：CPU（发射 kernel）、GPU（执行 kernel，颜色 = 类别）。读者可以：看前 2 层或整步；切换 eager / CUDA Graph；点一个 kernel 看它的耗时、读写量和实际带宽。
 interface Props { title?: string; caption?: string }
-const { title = '一步 decode 的时间线', caption } = Astro.props;
+const { title = '一步 decode 的时间线（模拟）', caption } = Astro.props;
 ---
 <figure class="ai-gt ai-pt" data-proftl>
   <div class="ai-ms-title">{title}</div>
@@ -11,7 +11,8 @@ const { title = '一步 decode 的时间线', caption } = Astro.props;
     <div class="ai-gt-pre ai-pc-sets" data-group="z"><button data-v="0" aria-pressed="true">看前 2 层</button><button data-v="1" aria-pressed="false">看整步</button></div>
     <div class="ai-gt-pre ai-pc-sets" data-group="g"><button data-v="0" aria-pressed="true">eager</button><button data-v="1" aria-pressed="false">CUDA Graph</button></div>
   </div>
-  <div data-svg></div>
+  <label>选择算子 <select data-kernel></select></label>
+  <div class="hw-diagram" data-svg tabindex="0" role="region" aria-label={title}></div>
   <div class="ai-cg-eq" data-eq></div>
   {caption && <figcaption class="ai-fig-cap">{caption}</figcaption>}
 </figure>
@@ -33,8 +34,13 @@ const { title = '一步 decode 的时间线', caption } = Astro.props;
   }
   function init(fig: HTMLElement) {
     let zoom = 0, graph = false, sel = 7;
+    const picker = fig.querySelector<HTMLSelectElement>('[data-kernel]')!;
+    picker.addEventListener('change', () => { sel = picker.selectedIndex; draw(); });
     function draw() {
       const tr = trace(graph), shown = zoom ? tr : tr.slice(0, 24), T = shown[shown.length - 1].s + shown[shown.length - 1].dur, sx = 520 / T;
+      sel = Math.min(sel, shown.length - 1);
+      if (picker.options.length !== shown.length) picker.replaceChildren(...shown.map((k,i) => new Option(`层 ${k.layer + 1} · ${i%12+1} · ${k.name}`)));
+      picker.selectedIndex = sel;
       let s = '<svg class="ai-tl-svg" viewBox="0 0 600 120"><text class="ai-al-gl" x="4" y="30">CPU</text><text class="ai-al-gl" x="4" y="70">GPU</text><rect class="ai-lt-bg" x="60" y="56" width="520" height="22"/>';
       if (graph) s += `<rect class="ai-lt-cpu" x="60" y="18" width="${Math.max(1, 20e-6 * sx)}" height="18"/>`;
       shown.forEach((k, i) => {
@@ -46,9 +52,13 @@ const { title = '一步 decode 的时间线', caption } = Astro.props;
       const all = tr, Tall = all[all.length - 1].s + all[all.length - 1].dur, busy = all.reduce((a, k) => a + k.dur, 0);
       const k = shown[Math.min(sel, shown.length - 1)];
       const by: Record<string, number> = {}; all.forEach((x) => (by[x.cat] = (by[x.cat] ?? 0) + x.dur));
-      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `选中：第 ${k.layer} 层 <b>${k.name}</b>（${k.cat}），${(k.dur * 1e6).toFixed(1)} μs，读写 ${(k.bytes / 1e6).toFixed(2)} MB，实际带宽 ${(k.bytes / k.dur / 1e12).toFixed(2)} TB/s（峰值 3.35）。点时间线上的 kernel 换一个看。`
+      const traffic = k.cat === '通信'
+        ? `每卡输入 ${k.bytes} 字节，发出 3 份，有效发送带宽 ${(3*k.bytes/k.dur/1e9).toFixed(1)} GB/s（NVLink 单向上限 450 GB/s）`
+        : `${k.cat === '矩阵乘法' ? '读权重' : k.cat === '注意力' ? '读 KV' : '估计读写'} ${(k.bytes/1e6).toFixed(2)} MB，有效带宽 ${(k.bytes/k.dur/1e12).toFixed(2)} TB/s（HBM 峰值 3.35 TB/s）`
+          + (k.cat === '矩阵乘法' ? `，估计吞吐 ${(k.bytes*B/k.dur/1e12).toFixed(2)} TFLOPS` : '');
+      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `模拟第 ${k.layer+1} 层 <b>${k.name}</b>（${k.cat}），${(k.dur*1e6).toFixed(1)} μs。${traffic}。`
         + `<br>整步：${(Tall * 1e3).toFixed(2)} ms，GPU 忙 ${Math.round(busy / Tall * 100)}%，空等 ${((Tall - busy) * 1e3).toFixed(2)} ms；${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([c, t]) => `${c} ${(t * 1e3).toFixed(2)} ms`).join('，')}。`
-        + `<br><span class="ai-faint">${graph ? 'CUDA Graph 一次发射整步，GPU 上的 kernel 首尾相接，空白消失了。' : '小 kernel 之间的空白：GPU 算完了，下一个 kernel 还没被 CPU 发射过来（第 89 讲）。'}</span>`;
+        + `<br><span class="ai-faint">${graph ? 'CUDA Graph 一次发射整步，GPU 上的 kernel 首尾相接，仅保留开头 20 μs 的提交时间。' : '小 kernel 之间的空白：GPU 算完了，下一个 kernel 还没被 CPU 发射过来（第 89 讲）。'}</span>`;
     }
     fig.addEventListener('click', (e) => {
       const t = e.target as Element, b = t.closest<HTMLElement>('[data-group] [data-v]'), kk = t.closest<SVGRectElement>('[data-i]');

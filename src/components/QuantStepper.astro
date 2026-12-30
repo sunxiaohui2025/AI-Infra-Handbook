@@ -22,6 +22,11 @@ const { title = '量化：除以 scale，取整，再乘回去', caption } = Ast
 </figure>
 
 <script>
+  // 与讲义中的 numpy.round 一致，正好半格时取偶数。
+  function roundEven(x: number) {
+    const lo = Math.floor(x);
+    return x-lo === 0.5 ? lo + Math.abs(lo%2) : Math.round(x);
+  }
   function init(fig: HTMLElement) {
     let mode = 'sym', G = 8;
     const xIn = fig.querySelector<HTMLInputElement>('[data-x]')!, bIn = fig.querySelector<HTMLInputElement>('[data-b]')!;
@@ -34,9 +39,9 @@ const { title = '量化：除以 scale，取整，再乘回去', caption } = Ast
       for (let g0 = 0; g0 < x.length; g0 += G) {
         const xs = x.slice(g0, g0 + G); let s: number, z = 0, lo: number, hi: number;
         if (mode === 'sym') { const qm = 2 ** (bits - 1) - 1; s = Math.max(...xs.map(Math.abs)) / qm || 1; lo = -qm; hi = qm; }
-        else { const qm = 2 ** bits - 1; s = (Math.max(...xs) - Math.min(...xs)) / qm || 1; z = Math.round(-Math.min(...xs) / s); lo = 0; hi = qm; }
+        else { const qm = 2 ** bits - 1; s = (Math.max(0,...xs) - Math.min(0,...xs)) / qm || 1; z = roundEven(-Math.min(0,...xs) / s); lo = 0; hi = qm; }
         groups.push({ s, z, lo, hi });
-        xs.forEach((v) => { const r = v / s + z, q = Math.min(hi, Math.max(lo, Math.round(r))); rows.push({ x: v, r, q, xh: (q - z) * s, s, z, g: groups.length - 1 }); });
+        xs.forEach((v) => { const r = v / s + z, q = Math.min(hi, Math.max(lo, roundEven(v/s) + z)); rows.push({ x: v, r, q, xh: (q - z) * s, s, z, g: groups.length - 1 }); });
       }
       // 数轴
       const mx = Math.max(...x.map(Math.abs)) * 1.08 || 1, X = (v: number) => 300 + (v / mx) * 285;
@@ -51,9 +56,9 @@ const { title = '量化：除以 scale，取整，再乘回去', caption } = Ast
       fig.querySelector<HTMLElement>('[data-svg]')!.innerHTML = svg;
       fig.querySelector<HTMLElement>('[data-tab]')!.innerHTML = `<table><tr><th>x</th>${rows.map((r) => `<td>${r.x}</td>`).join('')}</tr><tr><th>x / scale${mode === 'asym' ? ' + z' : ''}</th>${rows.map((r) => `<td>${f(r.r, 2)}</td>`).join('')}</tr><tr><th>q（取整）</th>${rows.map((r) => `<td><b>${r.q}</b></td>`).join('')}</tr><tr><th>x̂ = ${mode === 'asym' ? '(q − z)' : 'q'} · scale</th>${rows.map((r) => `<td>${f(r.xh, 3)}</td>`).join('')}</tr><tr><th>误差</th>${rows.map((r) => `<td>${f(r.x - r.xh, 3)}</td>`).join('')}</tr></table>`;
       const err = rows.reduce((a, r) => a + Math.abs(r.x - r.xh), 0) / rows.length;
-      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = groups.map((g, i) => `${groups.length > 1 ? `第 ${i + 1} 组：` : ''}scale = ${f(g.s, 4)}${mode === 'asym' ? `，零点 z = ${g.z}` : ''}，q 的范围 [${g.lo}, ${g.hi}]（${bits} bit，${2 ** bits} 个格点）`).join('<br>')
+      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = groups.map((g, i) => `${groups.length > 1 ? `第 ${i + 1} 组：` : ''}scale = ${f(g.s, 4)}${mode === 'asym' ? `，零点 z = ${g.z}` : ''}，q 的范围 [${g.lo}, ${g.hi}]（${bits} bit，${g.hi - g.lo + 1} 个格点）`).join('<br>')
         + `<br>平均误差 ${f(err, 4)}；每个数存 ${bits} bit，另外每组存一个 16 bit 的 scale${mode === 'asym' ? '和零点' : ''}。`
-        + '<br><span class="ai-faint">数轴上竖线是能表示的值（格点），空心圆是原来的数，实心点是反量化后的值。最大的那个数决定了 scale：它越大，格点越稀，其他数的误差越大。</span>';
+        + '<br><span class="ai-faint">数轴上竖线是能表示的值（格点），空心圆是原来的数，实心点是反量化后的值。同一位宽下，对称量化看组内最大绝对值，非对称量化看包含零的区间宽度。范围越大，格点越稀，舍入误差的上限也越大。</span>';
     }
     fig.addEventListener('input', draw);
     fig.addEventListener('click', (e) => {

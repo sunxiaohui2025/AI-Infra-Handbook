@@ -29,9 +29,10 @@ const DATA = {"before": {"": [["好的，", 3.0], ["JSON：", 2.5], ["{", 2.0]],
     if (i === SEGS.length) return null;
     const [kind, lit] = SEGS[i];
     if (kind === 'lit') { if (lit![k] !== ch) return null; return k + 1 === lit!.length ? [i + 1, 0] : [i, k + 1]; }
-    const ok = kind === 'str' ? ch !== '"' : /[0-9]/.test(ch);
+    const ok = kind === 'str' ? !/["\\\u0000-\u001f]/.test(ch) : k === -1 ? false : /^[0-9]$/.test(ch);
+    if (kind === 'num' && k === 0 && ch === '0') return [i, -1];
     if (ok) return [i, k + 1];
-    return k >= 1 ? adv([i + 1, 0], ch) : null;
+    return k !== 0 ? adv([i + 1, 0], ch) : null;
   }
   function allowed(st: St, tok: string) {
     if (tok === '<结束>') return !!st && st[0] === SEGS.length;
@@ -68,7 +69,7 @@ const DATA = {"before": {"": [["好的，", 3.0], ["JSON：", 2.5], ["{", 2.0]],
         return `<div class="ai-cd-row${bad ? ' is-bad' : ''}${t === s.tok ? ' is-pick' : ''}"><code>${esc(t)}</code><span class="ai-cd-bar"><i style="width:${p * 100}%"></i></span><span>${Math.round(p * 100)}%</span><span>${bad ? '✗ 屏蔽' : cons ? `→ ${Math.round(p2 * 100)}%` : ''}</span></div>`;
       }).join('');
       const where = cons && s.st ? SEGNAME[s.st[0]] : '';
-      let eq = cons ? `这一步之前处在格式的：<b>${where}</b>。模型原来的打分 → 屏蔽读进去会出错的 token → 剩下的重新归一化，选概率最大的 <code>${esc(s.tok)}</code>。`
+      let eq = cons ? `读到这里，当前状态是<b>${where}</b>。模型原来的打分 → 屏蔽读进去会出错的 token → 剩下的重新归一化，选概率最大的 <code>${esc(s.tok)}</code>。`
         : `不加约束：直接选模型打分最高的 <code>${esc(s.tok)}</code>。`;
       if (T === steps.length) { let okJson = true; try { JSON.parse(after); } catch { okJson = false; } eq += `<br>最终输出：<code>${esc(after)}</code> → ${okJson ? '是合法的 JSON' : '<b>不是</b>合法的 JSON'}`; }
       fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = eq;

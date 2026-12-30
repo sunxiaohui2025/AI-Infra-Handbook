@@ -44,7 +44,11 @@ import Note from '../../components/Note.astro';
 | 其他开销（粗估） | 1.9 GiB |
 | **剩给 KV Cache** | **49.3 GiB** |
 
-每个 token 的 KV Cache 是 128 KiB，49.3 GiB 能放约 40 万个 token。如果每个请求的长度是 4096 个 token，最多同时放约 **99 个请求**。
+每个 token 的 KV Cache 是 128 KiB，49.3 GiB 能放约 40 万个 token。如果每个请求的长度是 4096 个 token，最多同时放约 **98 个请求**。
+
+为什么上一讲有 238 个，这里连一百个都不到？先沿用上一讲的 2048 个位置，每人占 256 MiB。只扣权重，约能放 238 人。改成 4096 个位置，每人占 512 MiB，只剩 119 人。再扣掉本讲的预留、激活和其他开销，剩下的空间约够 404106 个位置。
+
+第 99 个请求能不能接？前 98 个已经占了 %%98\times4096=401408%% 个位置，还剩约 2698 个。只看当前长度，短请求可以进来。如果承诺每人都能长到 4096，就得向下取整。第 75 讲分块以后，还要按每个请求占用的整块数算。
 
 把权重和 KV Cache 都换成 FP8：权重降到 7.5 GiB，每个 token 的 KV Cache 降到 64 KiB，KV Cache 的空间增加到 56.8 GiB，能放约 93 万个 token，**227 个请求**，翻了一倍多。这就是低精度在推理里最直接的价值之一：同样的卡，能服务更多的人。
 
@@ -59,9 +63,11 @@ import Note from '../../components/Note.astro';
 
 所以“一张卡能装下权重”远远不够，还要给 KV Cache 留出足够的空间，否则并发上不去，吞吐就很低，成本也就很高。选多少张卡，本质上就是在权衡“卡的成本”和“KV Cache 的空间（也就是吞吐）”。
 
+这里把权重、激活和 KV 都按卡数均分，便于看清数量级。实际要逐卡算，能接多少请求取决于余量最小的卡。例如一层只有 8 个 KV 头，沿头切到 8 张卡就已经每卡一个头，再加卡若采用复制，每卡的 KV 就不会继续减半。
+
 下面的显存计算器可以自己换模型、精度、显卡和卡数，调请求长度和并发数，看一张卡的显存条怎么分配。
 
-<MemLedger caption="图 71-1　显存账本。默认 Llama-3-8B、BF16、一张 80 GB 的卡、每请求 4096 token：最多约 99 个请求。试试：换成 FP8；换成 70B 看放不下；把请求长度调到 131072，看能放几个。" />
+<MemLedger caption="图 71-1　显存账本。默认 Llama-3-8B、BF16、一张 80 GB 的卡、每请求 4096 token：最多 98 个请求。试试：换成 FP8；换成 70B 看放不下；把请求长度调到 131072，看能放几个。" />
 
 <Note kind="point">显存账本 = 权重 + KV Cache + 激活 + 其他开销（再加推理引擎的预留）。权重固定，激活和其他开销不大，剩下的全部给 KV Cache；KV Cache 的空间除以每个请求的 KV Cache，就是最大并发数。</Note>
 
@@ -90,7 +96,7 @@ def ledger(name, gpu_gb, n_gpu=1, w_bytes=2, kv_bytes=2, ctx=4096, chunk=8192, u
     other = overhead_gb * 1e9                                   # CUDA 上下文、通信缓冲、CUDA Graph 等（粗估）
     kv_tok = 2 * m["L"] * m["kv"] * m["dh"] * kv_bytes / n_gpu  # 每个 token 的 KV Cache，在这张卡上的部分
     kv_space = total - weights - act - other
-    reqs = kv_space / (kv_tok * ctx)
+    reqs = kv_space // (kv_tok * ctx)
     print(f"{name}，{n_gpu} × {gpu_gb} GB，权重 {w_bytes} 字节 / KV {kv_bytes} 字节：")
     if kv_space <= 0:
         print(f"  权重 {weights / GiB:.1f} + 激活 {act / GiB:.2f} + 其他 {other / GiB:.1f} GiB，已超过可用的 {total / GiB:.1f} GiB，没有地方放 KV Cache"); return
@@ -110,7 +116,7 @@ ledger("Llama-3-70B", 80, n_gpu=4)
 ```text
 Llama-3-8B，1 × 80 GB，权重 2 字节 / KV 2 字节：
   可用 67.1 GiB = 权重 15.0 + 激活 0.91 + 其他 1.9 + KV Cache 49.3
-  每 token KV 128 KiB，能放 404,106 个 token，即 99 个 4096 token 的请求
+  每 token KV 128 KiB，能放 404,106 个 token，即 98 个 4096 token 的请求
 Llama-3-8B，1 × 80 GB，权重 1 字节 / KV 1 字节：
   可用 67.1 GiB = 权重 7.5 + 激活 0.91 + 其他 1.9 + KV Cache 56.8
   每 token KV 64 KiB，能放 930,739 个 token，即 227 个 4096 token 的请求
@@ -125,7 +131,7 @@ Llama-3-70B，4 × 80 GB，权重 2 字节 / KV 2 字节：
   每 token KV 80 KiB，能放 417,950 个 token，即 102 个 4096 token 的请求
 ```
 
-逐段对照：8B BF16 能放 99 个 4096 token 的请求，FP8 能放 227 个；70B 单卡 BF16、单卡 FP8、两卡 BF16 都没有地方放 KV Cache；四卡 BF16 能放 102 个。
+逐段对照：8B BF16 能放 98 个 4096 token 的请求，FP8 能放 227 个；70B 单卡 BF16、单卡 FP8、两卡 BF16 都没有地方放 KV Cache；四卡 BF16 能放 102 个。
 
 ## 到了大模型里
 
@@ -143,6 +149,6 @@ Llama-3-70B，4 × 80 GB，权重 2 字节 / KV 2 字节：
 
 ## 回顾
 
-一张 GPU 的显存分成四块：权重（参数 × 字节数，最大也最确定）、KV Cache（每 token 的大小 × 所有请求的 token 总数）、激活（按一次处理的 token 数预留，约 1 GiB）、其他开销（一两个 GiB），推理引擎还会预留约 10%。Llama-3-8B 在一张 80 GB 的卡上用 BF16，剩给 KV Cache 约 49 GiB，能放约 99 个 4096 token 的请求；换成 FP8 能放 227 个。Llama-3-70B 用 BF16 至少要四张卡，才有足够的 KV Cache 空间。推理引擎启动时做的就是这本账，然后把剩下的显存全部做成 KV Cache 的池子。
+一张 GPU 的显存分成四块：权重（参数 × 字节数，最大也最确定）、KV Cache（每 token 的大小 × 所有请求的 token 总数）、激活（按一次处理的 token 数预留，约 1 GiB）、其他开销（一两个 GiB），推理引擎还会预留约 10%。Llama-3-8B 在一张 80 GB 的卡上用 BF16，剩给 KV Cache 约 49 GiB，能放 98 个 4096 token 的请求；换成 FP8 能放 227 个。Llama-3-70B 用 BF16 在这里比较的配置中用四张卡，才有足够的 KV Cache 空间。推理引擎启动时做的就是这本账，然后把剩下的显存全部做成 KV Cache 的池子。
 
 知道了一张卡能放多少请求、每一步要多久，就可以算出一张卡每秒能生成多少 token，再结合 GPU 的价格，算出每个 token 要花多少钱。下一讲：**推理成本模型**。

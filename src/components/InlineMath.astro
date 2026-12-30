@@ -1,0 +1,12 @@
+---
+import katex from 'katex';
+
+// 组件属性不会经过正文的 remark 插件。普通文本仍交给 Astro 转义，
+// 只有 CodeWalk 的讲解正文沿用现有的受信 HTML。
+interface Props { text: string; html?: boolean }
+const { text, html = false } = Astro.props;
+const parts = text.split(/%%([^%\n]+)%%/g);
+---
+{parts.map((part, i) => i % 2
+  ? <Fragment set:html={katex.renderToString(part, { throwOnError: true })} />
+  : html ? <Fragment set:html={part} /> : part)}

@@ -10,7 +10,7 @@ level: 主线
 minutes: 30
 demos: [ProfilerTimeline]
 video: ""
-formula: '先看 GPU 有没有空等，再按类别和单个 kernel 排出时间，最后把最耗时的 kernel 的实际带宽或算力和 Roofline 的屋顶比：差多少，就还能优化多少'
+formula: '先看 GPU 有没有空等，再按类别和单个 kernel 排出时间，最后把最耗时的 kernel 的实际带宽或算力和 Roofline 的屋顶比：再用测量定位差距的来源'
 ---
 import PrereqLinks from '../../components/PrereqLinks.astro';
 import ProfilerTimeline from '../../components/ProfilerTimeline.astro';
@@ -41,23 +41,41 @@ Nsight Systems 或 PyTorch Profiler 的时间线，横轴是时间，纵轴是�
 
 下面是一份**模拟的**时间线（数字由 Roofline 估算生成，用来练习读图，不是真实的测量）：Llama-3-8B，4 张 H100 做张量并行，decode 一步，批 8、上下文 2048。每层 12 个 kernel：归一化、QKV 投影、RoPE、注意力、输出投影、All-Reduce、残差加归一化、gate/up 投影、SiLU 门控、down 投影、All-Reduce、残差相加。
 
-<ProfilerTimeline caption="图 66-1　一份模拟的 Profiler 时间线（Llama-3-8B、TP=4、decode 一步）。上面一行是 CPU 发射 kernel，下面一行是 GPU 执行的 kernel，颜色表示类别。点 kernel 看它的耗时和实际带宽；切换到 CUDA Graph，看空白怎么消失。" />
+<ProfilerTimeline caption="图 66-1　一份模拟的 Profiler 时间线（Llama-3-8B、TP=4、decode 一步）。上面一行是 CPU 发射 kernel，下面一行是 GPU 执行的 kernel，颜色表示类别。点 kernel 看它的耗时和对应的流量估算；切换到 CUDA Graph，看空白怎么缩短。" />
 
 ## 读图的四步
 
 **第一步：GPU 有没有空等。**先看 GPU 那一行有没有空白。这份时间线里，一步 3.09 ms，GPU 忙了 91%，有约 **0.27 ms** 是空的。放大看，空白出现在一串小 kernel 之间：GPU 算完了一个两三微秒的逐元素运算，下一个 kernel 还没被 CPU 发射过来。这是第 89 讲的 CPU 发射开销，解决办法是 CUDA Graph：切换过去，空白几乎消失，一步变成 2.84 ms。
 
+这 91% 怎么算？在这条单流时间线上，把所有彩色块的长度加起来，再除以一步的总时长。哪怕一个 kernel 只用了几个 SM，它的整段时间也算忙。换成多条流，先把同一时刻重叠的色块合并，别把同一微秒算两次。只看一条流上的空白，也不能断定整张卡都在等。
+
 如果空白很大，往往先解决它，因为 GPU 再快也没用。常见的原因还有：CPU 上的调度逻辑太慢、等待 CPU 和 GPU 之间的数据拷贝、等待其他卡的通信。
 
 **第二步：按类别分账。**把 GPU 上的时间按类别加起来：矩阵乘法 **1.69 ms**（55%），逐元素运算 **0.49 ms**，通信 **0.35 ms**，注意力 **0.30 ms**。
 
+为什么要留意重叠？假设计算用了 2 ms，通信用了 1 ms，其中有 0.8 ms 和计算同时进行。总时间只有 %%2+1-0.8=2.2%% ms。即使把通信完全藏进计算，也只省 0.2 ms。沿着依赖关系，找出决定最后完成时刻的那串操作，就是在找**关键路径**。
+
 逐元素运算有 0.49 ms，占了 16%，这有点多：它们的计算量微不足道，时间主要是每个 kernel 的固定开销和读写显存。一层有 5 个这样的小 kernel，32 层就是 160 个。这提示我们该做**算子融合**（第 83 讲）。
 
-**第三步：找最耗时的 kernel。**排在前面的是 gate_up 投影（0.80 ms）、down 投影（0.45 ms）、All-Reduce（0.35 ms）、注意力（0.30 ms）。优化要从这些大头开始；把一个只占 1% 的 kernel 优化到零，也只能快 1%。
+**第三步：找最耗时的 kernel。**把 32 层里同名 kernel 的耗时相加，排在前面的是 gate_up 投影（0.80 ms）、down 投影（0.45 ms）、All-Reduce（0.35 ms）、注意力（0.30 ms）。优化要从这些大头开始；把一个只占 1% 的 kernel 优化到零，也只能快 1%。
 
-**第四步：和屋顶比。**最大的 gate_up 投影，一次 24.9 μs，读 58.7 MB 权重，实际带宽 **2.36 TB/s**。它是 decode 的矩阵乘法，在 Roofline 的带宽区（第 62 讲），屋顶是 3.35 TB/s。它只用到了 70%，还有提升空间：可能是 kernel 的选择不对、批太小导致并行度不够，或者这台机器的实际带宽本来就达不到标称（第 67 讲会实测）。
+**第四步：和屋顶比。**点开一次 gate_up 投影。为什么它要读 58.7 MB？gate 和 up 是两个并排的投影，每个都是 %%4096\times14336%%。合在一起有 %%2\times14336=28672%% 列。每个 BF16 权重 2 字节，四张卡按输出列平分，所以每卡的权重字节数是
 
-<Note kind="point">读 Profiler 时间线分四步：先看 GPU 有没有空等（空白多半来自 CPU 发射或等待通信）；再按类别分账，看哪类运算占得多；然后找出最耗时的几个 kernel；最后把它们的实际带宽或算力和 Roofline 的屋顶比，差多少就是还能优化多少。优化从大头开始，改完再测。</Note>
+$$
+\begin{aligned}
+Q_W&=4096\times28672\\
+&\quad\times2\div4\\
+&=58\,720\,256.
+\end{aligned}
+$$
+
+批里 8 个 token 共用这份权重。模拟器假设搬运能跑到峰值带宽的 80%，每次另有 3 μs 固定开销。只算权重流量，搬运用 %%Q_W/(0.8\times3.35\times10^{12})%% 秒，约 21.9 μs。加上 3 μs 得到 **24.9 μs**，乘 32 层正好约 0.80 ms。
+
+用这次的权重字节数除以完整耗时，得到有效带宽 %%B_{\mathrm{eff}}\approx2.36%% TB/s。相对峰值的比例是 %%\eta=B_{\mathrm{eff}}/B_{\mathrm{peak}}\approx0.704%%。明明设了 80%，怎么只剩 70%？那 3 μs 也占了时间。这里用假设生成耗时，再反算带宽，只是在练习读图。真要判断显存搬了多少，还得查 Nsight Compute 的 DRAM 读写计数。
+
+再点 All-Reduce。每卡输入有 %%8\times4096\times2=65536%% 字节。假设四卡直接互发，每张卡给另外三张各送一份，单向发送量就是输入的三倍。这里该和第 64 讲的互联带宽比。换成环形算法，发送量也得重算。
+
+<Note kind="point">读 Profiler 时间线分四步：先看 GPU 有没有空等（空白多半来自 CPU 发射或等待通信）；再按类别分账，看哪类运算占得多；然后找出最耗时的几个 kernel；最后把它们的有效带宽或算力和对应的上限比，再查差距从哪来。优化从大头开始，改完再测。</Note>
 
 ## 根据发现决定怎么改
 
@@ -67,7 +85,7 @@ Nsight Systems 或 PyTorch Profiler 的时间线，横轴是时间，纵轴是�
 | --- | --- | --- |
 | GPU 空等 0.27 ms | CUDA Graph（第 89 讲） | 约 0.25 ms |
 | 逐元素 kernel 多、共 0.49 ms | 融合进相邻的 kernel（第 83 讲） | 约 0.3 ms |
-| 矩阵乘法只用到 70% 带宽 | 换更好的 kernel、调整切分 | 最多约 0.5 ms |
+| gate_up 共 0.80 ms，有效带宽约为峰值的 70% | 检查分块和实际流量 | 即使达到峰值，也只省约 %%0.80\times(1-0.70)=0.24%% ms |
 | All-Reduce 0.35 ms | 小消息专用实现、和计算重叠（第 102、105 讲） | 视情况 |
 
 每改一项，**重新测一次**。优化之间会相互影响：融合了逐元素运算，kernel 数少了，CPU 发射的压力也小了；CUDA Graph 的收益可能就没那么大了。
@@ -80,7 +98,29 @@ Nsight Systems 或 PyTorch Profiler 的时间线，横轴是时间，纵轴是�
 
 **Profiler 本身有开销。**记录得越详细，程序跑得越慢，时间线里的空白可能被放大。重要的结论最好用不开 Profiler 的端到端计时再确认一次。
 
-**测真实的负载。**批大小、序列长度不同，瓶颈完全不同：同一个模型，decode 卡在带宽上，prefill 卡在算力上；小批时 CPU 发射是问题，大批时就不是。要在接近线上的条件下测。
+**测真实的负载。**批大小、序列长度不同，瓶颈完全不同：同一个模型，decode 卡在带宽上，prefill 卡在算力上；小批时 CPU 发射是问题，大批时发射开销的占比可能下降。要在接近线上的条件下测。
+
+自己采一小段时间线，可以先从刚才那张卡分到的 gate_up 投影开始。这里只做单卡局部乘法，用它认出 CPU 提交和 GPU 执行两条记录。它不包含四卡通信，也不会生成上面整步的时间线。
+
+```python
+import torch
+from torch.profiler import profile, ProfilerActivity, record_function
+
+x = torch.randn(8, 4096, device="cuda", dtype=torch.bfloat16)
+w = torch.randn(4096, 2 * 14336 // 4, device="cuda", dtype=x.dtype)
+for _ in range(5):
+    y = x @ w
+torch.cuda.synchronize()
+
+with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as prof:
+    for _ in range(10):
+        with record_function("gate_up_local"):
+            y = x @ w
+    torch.cuda.synchronize()
+prof.export_chrome_trace("gate_up.json")
+```
+
+在 Perfetto 里打开 `gate_up.json`，先搜 `gate_up_local`，展开里面的矩阵乘法和 CUDA 发射记录，再沿关联箭头找到 GPU 上的 kernel。对照两条记录的起止时刻，看看 CPU 返回时 GPU 是否已经算完。最后的同步放在循环外，保留了连续提交的节奏。
 
 ## 到了大模型里
 
@@ -90,7 +130,7 @@ Nsight Systems 或 PyTorch Profiler 的时间线，横轴是时间，纵轴是�
 
 ## 用代码复现
 
-下面的代码按 Roofline 生成这份模拟时间线（每个 kernel 的耗时、CPU 的发射），然后做四步分析：GPU 空闲、按类别分账、最耗时的 kernel、最大矩阵乘法的实际带宽；最后对比 CUDA Graph。
+下面的代码按 Roofline 生成这份模拟时间线（每个 kernel 的耗时、CPU 的发射），然后做四步分析：GPU 空闲、按类别分账、最耗时的 kernel、最大矩阵乘法的有效带宽；最后对比 CUDA Graph。
 
 ```python
 # 一份“模拟”的 Profiler 时间线：Llama-3-8B，4 张 H100 张量并行（追求低延迟），decode 一步，批 8、上下文 2048。
@@ -107,7 +147,7 @@ def trace(graph):
     cpu, gpu, out = (20e-6, 0.0, []) if graph else (0.0, 0.0, [])
     for layer in range(L):
         for name, (cat, nbytes) in LAYER:
-            dur = 3e-6 + nbytes / (BW * EFF) if cat != "通信" else 5e-6 + 3 * nbytes / 450e9   # 通信：一步到位的 All-Reduce
+            dur = 3e-6 + nbytes / (BW * EFF) if cat != "通信" else 5e-6 + 3 * nbytes / 450e9   # 通信：假设四卡互发，各送出三份
             if not graph: cpu += LAUNCH
             start = max(gpu, cpu); gpu = start + dur
             out.append((layer, name, cat, start, dur, nbytes))
@@ -126,7 +166,7 @@ top = {}
 for k in eager: top[k[1]] = top.get(k[1], 0) + k[4]
 print("   最耗时的 kernel：" + "，".join(f"{n} {t * 1e3:.2f} ms" for n, t in sorted(top.items(), key=lambda x: -x[1])[:4]))
 g = [k for k in eager if k[1] == "gate_up_proj"][0]
-print(f"   gate_up_proj 一次 {g[4] * 1e6:.1f} μs，读 {g[5] / 1e6:.1f} MB，实际带宽 {g[5] / g[4] / 1e12:.2f} TB/s（峰值 3.35）")
+print(f"   gate_up_proj 一次 {g[4] * 1e6:.1f} μs，读 {g[5] / 1e6:.1f} MB，有效带宽 {g[5] / g[4] / 1e12:.2f} TB/s（峰值 3.35）")
 T2 = summary(trace(True), "CUDA Graph")
 print(f"换成 CUDA Graph 后一步快了 {T1 / T2:.1f} 倍")
 ```
@@ -137,13 +177,13 @@ print(f"换成 CUDA Graph 后一步快了 {T1 / T2:.1f} 倍")
 eager：一步 3.09 ms，384 个 kernel，GPU 忙 91%，空闲 0.27 ms
    按类别：矩阵乘法 1.69 ms，逐元素 0.49 ms，通信 0.35 ms，注意力 0.30 ms
    最耗时的 kernel：gate_up_proj 0.80 ms，down_proj 0.45 ms，all_reduce 0.35 ms，attention_decode 0.30 ms
-   gate_up_proj 一次 24.9 μs，读 58.7 MB，实际带宽 2.36 TB/s（峰值 3.35）
+   gate_up_proj 一次 24.9 μs，读 58.7 MB，有效带宽 2.36 TB/s（峰值 3.35）
 CUDA Graph：一步 2.84 ms，384 个 kernel，GPU 忙 99%，空闲 0.02 ms
    按类别：矩阵乘法 1.69 ms，逐元素 0.49 ms，通信 0.35 ms，注意力 0.30 ms
 换成 CUDA Graph 后一步快了 1.1 倍
 ```
 
-第一组是 eager：一步 3.09 ms，GPU 忙 91%，按类别和按 kernel 的排序，以及 gate_up 投影的实际带宽 2.36 TB/s。第二组是 CUDA Graph：空闲几乎为零，一步 2.84 ms。
+第一组是 eager：一步 3.09 ms，GPU 忙 91%，按类别和按 kernel 的排序，以及 gate_up 投影的有效带宽 2.36 TB/s。第二组是 CUDA Graph：空闲几乎为零，一步 2.84 ms。
 
 ## 容易混淆的地方
 
@@ -153,6 +193,6 @@ CUDA Graph：一步 2.84 ms，384 个 kernel，GPU 忙 99%，空闲 0.02 ms
 
 ## 回顾
 
-性能分析把程序实际运行的过程记录下来：PyTorch Profiler 适合粗看，Nsight Systems 看 CPU 和 GPU 之间谁在等谁，Nsight Compute 深入分析单个 kernel。读时间线分四步：看 GPU 有没有空等，按类别分账，找最耗时的 kernel，把它们和 Roofline 的屋顶比较。模拟的 8B、TP=4 decode 一步 3.09 ms：GPU 空等 0.27 ms（换 CUDA Graph 后降到 2.84 ms），逐元素运算 0.49 ms 提示要融合，最大的矩阵乘法只用到 %%\frac{2.36}{3.35}%% TB/s。测量时要同步、预热、注意 Profiler 的开销，并在真实负载下测。
+性能分析把程序实际运行的过程记录下来：PyTorch Profiler 适合粗看，Nsight Systems 看 CPU 和 GPU 之间谁在等谁，Nsight Compute 深入分析单个 kernel。读时间线分四步：看 GPU 有没有空等，按类别分账，找最耗时的 kernel，把它们和 Roofline 的屋顶比较。模拟的 8B、TP=4 decode 一步 3.09 ms：GPU 空等 0.27 ms（换 CUDA Graph 后空等降到 0.02 ms，整步缩到 2.84 ms），逐元素运算 0.49 ms 提示要融合，最大的矩阵乘法有效带宽约 2.36 TB/s，约为峰值的 70%。测量时要同步、预热、注意 Profiler 的开销，并在真实负载下测。
 
 最后一个问题：Roofline 的屋顶用的是规格表上的峰值，实际的机器能达到多少？手算的速度和实测的速度差多少？下一讲用一台 DGX Spark 来对一对：**理论值对上实测值**。

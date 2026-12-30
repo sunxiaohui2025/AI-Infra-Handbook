@@ -206,7 +206,7 @@ const NAMES = { fruit: '水果', and: '与', or: '或', xor: '异或' };
       read.innerHTML = h;
       if (log) {
         const head = done ? '' : `<div class="ai-pc-now">下一个：第 ${epoch} 轮，第 ${idx + 1} 个样本 ${ds.pts[idx].name}</div>`;
-        log.innerHTML = (last ? `<div class="ai-pc-last">${last}</div>` : '<div class="ai-pc-last ai-faint">点“下一个样本”，从 w = (0, 0)、b = 0 开始训练，看感知机怎么根据一个样本改权重。</div>')
+        log.innerHTML = (last ? `<div class="ai-pc-last">${last}</div>` : '<div class="ai-pc-last ai-faint">未手调时，训练从全零参数开始。手调后沿用当前值。</div>')
           + head + (summary.length ? `<div class="ai-pc-sum">${summary.join('<br>')}</div>` : '');
       }
     }

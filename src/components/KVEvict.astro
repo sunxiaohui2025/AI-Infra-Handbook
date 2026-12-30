@@ -39,8 +39,8 @@ const data = readMini('outputs/kv_evict.json');
       const kept = [...keep].reduce((a, j) => a + d.tail[j], 0) / total;
       const loss = d.table[String(B)][p];
       const first = d.tail.slice(0, 4).reduce((a, b) => a + b, 0) / total;
-      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `<b>${NAMES[p]}</b>，留下 ${B} / ${n} 个位置：留住了尾巴 <b>${(kept * 100).toFixed(1)}%</b> 的注意力，损失比全留多 <b>${loss >= 0 ? '+' : ''}${loss.toFixed(3)}</b>（全留时 ${d.full.toFixed(3)}）。`
-        + (keep.has(0) ? '' : ` 开头 4 个 token 被丢了，而它们独自收着 ${(first * 100).toFixed(1)}% 的注意力。`)
+      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `<b>${NAMES[p]}</b>，留下 ${B} / ${n} 个位置：后 64 个位置分给前缀的注意力中，有 <b>${(kept * 100).toFixed(1)}%</b> 落在保留的位置上，损失相对全留的变化为 <b>${loss >= 0 ? '+' : ''}${loss.toFixed(3)}</b>（全留时 ${d.full.toFixed(3)}）。`
+        + (keep.has(0) ? '' : ` 开头 4 个 token 被丢了，它们原本占这部分注意力的 ${(first * 100).toFixed(1)}%。`)
         + `<br><span class="ai-faint">四种策略在四种预算下的损失增量：${['32', '64', '128', '256'].map((b) => `B = ${b}：${d.table[b].slice(0, 4).map((v) => (v >= 0 ? '+' : '') + v.toFixed(2)).join(' / ')}`).join('；')}</span>`;
       fig.querySelectorAll('[data-p]').forEach((x) => x.setAttribute('aria-pressed', String(+(x as HTMLElement).dataset.p! === p)));
       fig.querySelectorAll('[data-b]').forEach((x) => x.setAttribute('aria-pressed', String(+(x as HTMLElement).dataset.b! === B)));

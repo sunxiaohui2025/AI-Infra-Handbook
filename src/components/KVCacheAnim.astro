@@ -10,7 +10,7 @@ const { title = '有缓存和无缓存：每一步要算多少', caption } = Ast
   <div class="ai-ms-title">{title}</div>
   <div class="ai-tl-ctl">
     <div class="ai-gt-pre ai-pc-sets" data-group="m"><button data-v="no" aria-pressed="false">无缓存</button><button data-v="yes" aria-pressed="true">有 KV Cache</button></div>
-    <label class="ai-tl-lr"><span>已生成 <b data-tv></b> 个 token</span><input type="range" min="0" max="12" step="1" value="6" data-t /></label>
+    <label class="ai-tl-lr"><span>已生成 <b data-tv></b> 个 token</span><input type="range" min="1" max="12" step="1" value="6" data-t /></label>
     <div class="ai-gt-pre ai-pc-sets"><button data-act="play">▶ 播放</button></div>
   </div>
   <div class="ai-kvc-grid" data-grid></div>
@@ -29,7 +29,7 @@ const { title = '有缓存和无缓存：每一步要算多少', caption } = Ast
       const cols = P + MAXT;
       let h = `<table class="ai-att-tbl ai-kvc-tbl"><thead><tr><th></th>${Array.from({ length: cols }, (_, j) => `<th>${j < P ? '提示' : '生成'}<small>${j + 1}</small></th>`).join('')}</tr></thead><tbody>`;
       let computed = 0;
-      for (let r = 0; r <= T; r++) {
+      for (let r = 0; r < T; r++) {
         const n = P + r;                    // 这次前向时序列已有 n 个 token（prefill 时是 4）
         h += `<tr><th>${r === 0 ? 'prefill' : `第 ${r} 步`}</th>`;
         for (let j = 0; j < cols; j++) {
@@ -43,18 +43,18 @@ const { title = '有缓存和无缓存：每一步要算多少', caption } = Ast
         h += '</tr>';
       }
       fig.querySelector<HTMLElement>('[data-grid]')!.innerHTML = h + '</tbody></table>';
-      const noCache = Array.from({ length: T + 1 }, (_, r) => P + r).reduce((a, b) => a + b, 0), yesCache = P + T;
+      const noCache = Array.from({ length: T }, (_, r) => P + r).reduce((a, b) => a + b, 0), yesCache = P + T - 1;
       fig.querySelector<HTMLElement>('[data-cards]')!.innerHTML =
-        `<div><span>累计计算的位置（${mode === 'no' ? '无缓存' : '有缓存'}）</span><b>${computed}</b><small>无缓存 ${noCache}，有缓存 ${yesCache}；无缓存时按 1 + 2 + … 平方增长</small></div>`
-        + `<div><span>缓存里存了</span><b>${mode === 'no' ? '0' : `${P + T} 个 token`}</b><small>${mode === 'no' ? '每步重算，不存' : '每个 token 每层一组 k、v；Llama-3-8B 每 token 128 KiB'}</small></div>`
-        + `<div><span>这一步要算</span><b>${mode === 'no' ? `${P + T} 个位置` : '1 个位置'}</b><small>${mode === 'no' ? '整句从头再算一遍' : '只算新 token 的 q、k、v，用 q 去看缓存'}</small></div>`;
+        `<div><span>累计计算的位置（${mode === 'no' ? '无缓存' : '有缓存'}）</span><b>${computed}</b><small>无缓存 ${noCache}，有缓存 ${yesCache}；无缓存时按 4 + 5 + … 平方增长</small></div>`
+        + `<div><span>缓存里存了</span><b>${mode === 'no' ? '0' : `${P + T - 1} 个 token`}</b><small>${mode === 'no' ? '每步重算，不存' : '每个 token 每层一组 k、v；Llama-3-8B 每 token 128 KiB'}</small></div>`
+        + `<div><span>这一步要算</span><b>${mode === 'no' || T === 1 ? `${P + T - 1} 个位置` : '1 个位置'}</b><small>${mode === 'no' ? '整句从头再算一遍' : T === 1 ? '提示一起计算' : '只算新 token 的 q、k、v，用 q 去看缓存'}</small></div>`;
     }
     const stop = () => { clearInterval(timer); timer = 0; };
     fig.addEventListener('input', () => { stop(); draw(); });
     fig.addEventListener('click', (e) => {
       const t = e.target as HTMLElement, b = t.closest<HTMLElement>('[data-group="m"] [data-v]'), act = t.closest<HTMLElement>('[data-act]');
       if (b) { mode = b.dataset.v!; fig.querySelectorAll('[data-group="m"] [data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false')); draw(); }
-      else if (act) { stop(); tIn.value = '0'; draw(); timer = window.setInterval(() => { const v = Number(tIn.value) + 1; if (v > MAXT) { stop(); return; } tIn.value = String(v); draw(); }, 500); }
+      else if (act) { stop(); tIn.value = '1'; draw(); timer = window.setInterval(() => { const v = Number(tIn.value) + 1; if (v > MAXT) { stop(); return; } tIn.value = String(v); draw(); }, 500); }
     });
     draw();
   }

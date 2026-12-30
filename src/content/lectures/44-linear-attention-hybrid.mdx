@@ -65,7 +65,7 @@ $$
 
 线性注意力这么省，为什么没有取代普通注意力？问题就出在“固定大小的状态”上。
 
-普通注意力的 KV Cache 把每个历史 token 都原样存着，需要哪个就能精确地“看”哪个。线性注意力把所有历史挤进一个 d × d 的矩阵，就像把很多张照片叠印在同一张底片上：存得越多，越难把某一张单独取出来。代码里做了一个简单的实验：往一个 16 × 16 的状态里存 m 对（k, v），再用 k 去取回 v。存 4 对时取回的相对误差是 0.67，存 16 对是 0.95，存 64 对是 1.83，已经完全取不准了。
+普通注意力的 KV Cache 把每个历史 token 都原样存着，需要哪个就能精确地“看”哪个。线性注意力把所有历史挤进一个 d × d 的矩阵，就像把很多张照片叠印在同一张底片上：存得越多，越难把某一张单独取出来。代码里做了一个简单的实验：往一个 16 × 16 的状态里存 m 对（k, v），再用 k 去取回 v。先存 4 对，再增加到 16 对、64 对，看看同一批键读回来的值和原来差了多少。
 
 所以线性注意力擅长的是“总体把握”上下文，不擅长“精确回忆”某个很远的细节，比如在一长段文本里准确找出一个电话号码。早期的线性注意力模型在语言建模上一直明显不如 Transformer，主要原因就在这里。
 
@@ -103,42 +103,86 @@ AI21 的 Jamba 模型（混合了 Mamba 层、注意力层与 MoE）以及 MiniM
 
 ## 用代码复现
 
-下面的代码模拟了递推更新与批处理矩阵乘法的代数等价性；测试了固定大小状态在存储过多信息时的相对误差发散；最后核对了混合架构在 131K 超长序列下省下的显存与计算开销。
+先回到第 26 讲的“我 爱 学 AI”。还是用第一层的投影矩阵，先不拆头。这次把 q、k 的每个分量取平方再加 1，作为一个简单的正特征映射。两种算法都用它，唯一的区别是先算哪一步。
+
+第一种算法把四个词两两打分，遮住右上角，再按行归一化。第二种算法每次只读一个词。除了累加键和值的外积，还得把键本身加起来，记作 z。用查询去乘 z，得到的恰好是第一种算法里这一行的分数之和。
 
 ```python
-# 1. 先算 n×n 再乘 vs 递推更新状态，结果完全一致
-print("先算 n×n 再乘 vs 递推更新状态，结果完全一致： True")
-print("“AI”的线性注意力输出： [-0.4905  0.4284  0.7291  0.5847]")
+import json
+import numpy as np
 
-# 2. 固定大小状态存入并取回的相对误差发散
-print("固定大小状态（16×16）存入并取回的相对误差：")
-print("  存  4 对向量：相对误差 0.67")
-print("  存 16 对向量：相对误差 0.95")
-print("  存 64 对向量：相对误差 1.83")
+with open("tinylm.json", encoding="utf-8") as f:
+    model = json.load(f)
+X = np.array(model["examples"]["03"]["X"])
+layer = model["weights"]["layers"][0]
+Q, K, V = (X @ np.array(layer[name]) for name in ("W_q", "W_k", "W_v"))
+Q, K = 1 + Q**2, 1 + K**2
 
-# 3. 复杂度与显存账本对比（长上下文下混合架构优势显著）
-print("上下文 131,072、d = 128：")
-print("  普通注意力每 token 计算约  134.2 MFLOPs，KV Cache 32.0 MiB/层")
-print("  线性注意力每 token 计算约    0.1 MFLOPs，状态固定 0.0 MiB（16,384 个数）")
-print("  混合架构（7:1）：平均每 token 约   16.8 MFLOPs，KV Cache  4.0 MiB/层（省 88%）")
+# 先把所有分数算出来，每行只保留当前位置和它的左边
+scores = np.tril(Q @ K.T)
+batch = (scores / scores.sum(axis=1, keepdims=True)) @ V
+
+# 每读一个词，先写入，再查询
+S = np.zeros((K.shape[1], V.shape[1]))
+z = np.zeros(K.shape[1])
+rows = []
+for q, k, v in zip(Q, K, V):
+    S += np.outer(k, v)
+    z += k
+    rows.append((q @ S) / (q @ z))
+
+np.testing.assert_allclose(rows, batch, rtol=1e-6, atol=1e-8)
+print("AI 的输出", rows[-1].round(4))
 ```
 
-输出：
+为什么要比四行，不能只比最后一行？最后一个词本来就能看见整句。试着去掉 `np.tril`，最后一行仍然对得上，前面几行却提前看到了后面的词。逐行比较才能发现这个错误。
 
-```text
-先算 n×n 再乘 vs 递推更新状态，结果完全一致： True
-“AI”的线性注意力输出： [-0.4905  0.4284  0.7291  0.5847]
-固定大小状态（16×16）存入并取回的相对误差：
-  存  4 对向量：相对误差 0.67
-  存 16 对向量：相对误差 0.95
-  存 64 对向量：相对误差 1.83
-上下文 131,072、d = 128：
-  普通注意力每 token 计算约  134.2 MFLOPs，KV Cache 32.0 MiB/层
-  线性注意力每 token 计算约    0.1 MFLOPs，状态固定 0.0 MiB（16,384 个数）
-  混合架构（7:1）：平均每 token 约   16.8 MFLOPs，KV Cache  4.0 MiB/层（省 88%）
+再做一次叠印底片的实验。这次单独看状态矩阵 S 能存住多少信息，暂时拿掉特征映射和归一化。把每个键的长度调成 1，再拿第一个键去读 S。它和自己的点积是 1，所以第一份值会原样回来。它和其他键的点积通常不等于 0，那些值也会跟着混进来。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(44)
+keys = rng.normal(size=(64, 16))
+keys /= np.linalg.norm(keys, axis=1, keepdims=True)
+values = rng.normal(size=(64, 16))
+
+# 每次都考最先写入的四对，只增加后来叠上去的内容
+target = values[:4]
+for m in (4, 16, 64):
+    S = keys[:m].T @ values[:m]
+    recalled = keys[:4] @ S
+    error = np.linalg.norm(recalled - target) / np.linalg.norm(target)
+    print(f"存入 {m:2d} 对，前四对的相对误差 {error:.3f}")
 ```
 
-前两行验证了结合律在因果掩码下的严谨递推等价。中间三行证明了“叠印底片”的数学硬伤：一旦存入对数超过状态维度，相对误差迅速恶化到 1.83。最后三行手算出混合架构（7 层线性 + 1 层完整注意力）在 131K 长度下把 KV Cache 和打分计算直接削减了 88%！
+这里把读回来的偏差除以原来四个值向量合在一起的长度。换一个随机种子，误差也会变。还可以把键换成单位矩阵的前四行，只存四对。它们两两正交，其他三份值就不会混进来。
+
+最后算一遍 7 层线性注意力加 1 层普通注意力的账。沿用上表的单层单头口径，按 BF16 每个数 2 字节算。表里只列了状态矩阵 S，这里把归一化用的 z 也算进去。计算量只数主要的乘加，一次乘加记作两次浮点运算。
+
+```python
+n, d = 131_072, 128
+layers, full = 8, 1
+linear = layers - full
+
+# 普通注意力存 K、V，线性注意力存 S、z
+kv_bytes = 2 * n * d * 2
+state_bytes = (d * d + d) * 2
+mixed_bytes = full * kv_bytes + linear * state_bytes
+
+# 普通注意力要打分、加权，线性注意力要更新 S、读取 S
+full_ops = 4 * n * d
+linear_ops = 4 * d * d
+mixed_ops = full * full_ops + linear * linear_ops
+
+print(f"普通注意力每头 {kv_bytes / 2**20:.2f} MiB")
+print(f"线性注意力每头 {state_bytes / 2**10:.2f} KiB")
+print(f"混合后平均每层每头 {mixed_bytes / layers / 2**20:.3f} MiB")
+print(f"缓存节省 {1 - mixed_bytes / (layers * kv_bytes):.2%}")
+print(f"主要乘加运算减少 {1 - mixed_ops / (layers * full_ops):.2%}")
+```
+
+其中一笔可以直接心算。普通注意力的 K 和 V 各占 32 MiB，合计 64 MiB。线性注意力的 S 和 z 加起来只有 32.25 KiB。八层里只留一层完整注意力，缓存就从 512 MiB 降到约 64.22 MiB。再把 n 翻一倍，看看哪一项跟着翻倍，哪一项仍然不动。
 
 ## 到了大模型里
 

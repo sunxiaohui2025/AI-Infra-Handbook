@@ -10,7 +10,7 @@ level: 主线
 minutes: 30
 demos: [RooflinePlot]
 video: ""
-formula: '实测效率 $= \text{理论时间}\div\text{实测时间}$；先测带宽和矩阵乘法两个“标定点”，得到这台机器实际的屋顶，再用它预测、核对模型的速度'
+formula: '实测效率 $= \text{理论时间}\div\text{实测时间}$；先测带宽和矩阵乘法两个“标定点”，得到这两种负载的参考值，再用它预测、核对模型的速度'
 ---
 import PrereqLinks from '../../components/PrereqLinks.astro';
 import RooflinePlot from '../../components/RooflinePlot.astro';
@@ -20,102 +20,121 @@ import Note from '../../components/Note.astro';
 
 这一篇的所有估算都基于规格表上的数字：峰值算力、显存带宽。它们是硬件在理想条件下的上限，实际的程序能达到多少？手算出来“一步 4.8 ms”，真跑起来是 6 ms 还是 15 ms？如果差得很多，是估算错了，还是程序有问题？
 
-这一讲讲怎么把理论值和实测值对上：先用两个简单的测试“标定”出机器实际的屋顶，再用它预测和核对真实模型的速度。我们以一台桌面级的 **NVIDIA DGX Spark** 为例，和数据中心的 H100 对比。
+这一讲讲怎么把理论值和实测值对上：先用两个简单的测试“标定”出机器这两种负载的参考值，再用它预测和核对真实模型的速度。我们以一台桌面级的 **NVIDIA DGX Spark** 为例，和数据中心的 H100 对比。
 
-<Note kind="warn">本讲的实测部分需要在 DGX Spark 上运行下面的测试脚本获得，目前给出的都是**理论预测**，标为“待测”。作者测得结果后，把数字填入代码里的 `measured`，本讲的表格和结论再据此更新。DGX Spark 的 BF16 算力是由公开规格推算的，也需要核实。</Note>
+<Note kind="warn">本讲给出理论估算和测试方法。没有实测数据时，表里保留待测。DGX Spark 的 BF16 稠密峰值暂按 125 TFLOPS 做算例，这个假设会影响算力区和屋脊点的位置。</Note>
 
 ## 两台机器的屋顶
 
-**DGX Spark** 用的是 GB10 芯片（Grace CPU + Blackwell GPU），CPU 和 GPU 共享 **128 GB** 的 LPDDR5x 内存，带宽约 **273 GB/s**。官方公布的 AI 算力是 FP4 约 1 PFLOPS（含稀疏）；按“稀疏是稠密的两倍、精度每升一级算力减半”推算，BF16 稠密约 **125 TFLOPS**（待核实）。
+**DGX Spark** 用的是 GB10 芯片（Grace CPU + Blackwell GPU），CPU 和 GPU 共享 **128 GB** 的 LPDDR5x 内存，带宽约 **273 GB/s**。[官方规格](https://www.nvidia.com/en-us/dgx/dgx-spark/hardware.html)列出的是含稀疏的 FP4 性能，约 1 PFLOPS。假如去掉稀疏加速、从 FP4 到 FP8、再到 BF16，每步都减半，便得到 %%1000/2^3=125%% TFLOPS。第 63 讲讲过，实际指令吞吐不能单凭位数推出。下面保留 **125 TFLOPS** 作为计算假设。
 
-**H100**：BF16 稠密 989 TFLOPS，HBM 带宽 3.35 TB/s。
+**H100 SXM 80 GB**：BF16 稠密 989 TFLOPS，HBM 带宽 3.35 TB/s。
 
-两者的带宽差约 12 倍，算力差约 8 倍。屋脊点：DGX Spark 约 458，H100 约 295。DGX Spark 的屋脊点更高，意味着更多的运算会落在带宽区；而它的优势是 128 GB 的大内存，能放下 H100 一张卡放不下的模型（比如 4 bit 的 70B）。
+按这组数，两者带宽相差约 12 倍，算力相差约 8 倍。DGX Spark 的屋脊点约为 %%125/0.273\approx458%%，比 H100 的 295 更靠右。再看容量，假如光权重就占 100 GB，一张 80 GB 的 H100 放不下，128 GB 统一内存还有机会，但要扣掉系统、KV Cache 和工作区。后面算的 4 bit 70B，单看权重在两边都放得下。
 
 下面是两台机器的 Roofline，点是各个测试的理论位置。
 
-<RooflinePlot title="DGX Spark 与 H100 的屋顶" gpus={[["DGX Spark（估计）", 125e12, 273e9], ["H100", 989e12, 3.35e12]]} points={[["读写内存", 0.25], ["线性层 1 个 token", 1], ["线性层 512 个 token", 441], ["矩阵乘法 4096³", 1365]]} caption="图 67-1　DGX Spark（BF16 算力为推算值）与 H100 的 Roofline。点是本讲测试的理论位置；作者实测后，可以把实测点画上去，看离屋顶多远。" />
+<RooflinePlot title="DGX Spark 与 H100 的屋顶" gpus={[["DGX Spark（假设）", 125e12, 273e9], ["H100", 989e12, 3.35e12]]} points={[...[1, 8, 64, 512].map(b => [`线性层，${b} 个 token`, b / (1 + b / 4096 + b / 14336)]), ["矩阵乘法 4096³（BF16）", 4096/3]]} measurements caption="图 67-1　空心点表示理论上限。选 DGX Spark，粘贴下方脚本生成的 JSON 即可对照实测。纯拷贝的算术强度为零，单独列出带宽。" />
 
 ## 第一步：测出实际的带宽
 
-最基本的标定是**读写一大块内存**：比如把一个 4 GB 的张量拷贝或求和。这个运算几乎不做计算，时间完全由带宽决定。理论时间：DGX Spark 约 14.7 ms，H100 约 1.2 ms。
+最基本的标定是**读写一大块内存**。先分配两个张量，各有 20 亿个 BF16 数，按十进制每个张量 4 GB。调用 `y.copy_(x)`，从源读 4 GB，往目标写 4 GB。算有效带宽时分子要用 **8 GB**。DGX Spark 的理想时间为 %%8/273%% 秒，约 **29.30 ms**，H100 为 %%8/3350%% 秒，约 **2.39 ms**。求和还要归约，和这里的纯拷贝是两种测试。
 
-实测的带宽通常能达到标称的 70% 到 90%。这个比例很重要：后面所有带宽区的估算（decode、逐元素运算）都应该乘上它。
+把实际用时记为 %%t_{\mathrm{copy}}%% 秒，有效带宽就是 %%8/t_{\mathrm{copy}}%% GB/s。若它是标称值的 80%，相似负载的吞吐估计乘 0.8，时间却要**除以** 0.8。比如原来估 10 ms，带宽变小后要 %%10/0.8=12.5%% ms。
 
 ## 第二步：测出实际的算力
 
-第二个标定是**大矩阵乘法**：4096 × 4096 × 4096 的 BF16 矩阵乘法，算术强度约 1365，远在屋脊点右边，时间由算力决定。理论时间：DGX Spark 约 1.10 ms，H100 约 0.14 ms。
+第二个标定是**大矩阵乘法**：%%4096\times4096\times4096%% 的 BF16 矩阵乘法，算术强度约 1365，在两个屋脊点右边，算力给出的时间下界更高。理论时间：DGX Spark 约 1.10 ms，H100 约 0.14 ms。
 
-调用 PyTorch 的 `torch.matmul`（背后是 cuBLAS），大矩阵乘法通常能达到峰值的 60% 到 80%。这个比例就是算力区的修正系数。
+用 PyTorch 的 `torch.mm` 做这个测试。一共有 %%4096^2%% 个输出，每个做 4096 次乘加。把 %%2\times4096^3%% 除以实测秒数，得到每秒浮点运算次数，再除以 %%10^{12}%% 就是 TFLOPS。
 
-两个系数测出来以后，就有了这台机器**实际的屋顶**：带宽屋顶 = 实测带宽，算力屋顶 = 实测算力。
+现在有了两个参考点。把拷贝带宽和方阵吞吐代回第 62 讲，就得到 %%\hat t=\max(Q/B_{\mathrm{copy}},W/P_{\mathrm{mm}})%%。一行乘一大片权重时，能铺开的并行工作少得多。下一步就要看这两个参考值换个形状还能不能用。
 
 ## 第三步：扫一遍算术强度
 
-再测线性层在不同 token 数下的时间（第 62 讲：线性层的强度约等于 token 数）。理论上：
+再测线性层在不同 token 数下的时间（第 62 讲：行数少时线性层的强度约等于 token 数）。理论上：
 
 - 1 个、8 个、64 个 token：DGX Spark 都约 0.43 ms，因为都在带宽区，时间由读权重决定，多算几个 token 几乎不花时间。
-- 512 个 token：约 0.50 ms，开始接近屋脊点。
+- 512 个 token：约 0.50 ms，强度约 %%512/(1+512/4096+512/14336)\approx441%%，还在假设的屋脊点 458 左侧，到了 H100 上却已经越过 295。
 
 把实测点画到 Roofline 上，看它们是否沿着屋顶走：带宽区的点应该在斜线下方不远，算力区的点在水平线下方不远。如果某个点离屋顶特别远，就是值得用 Profiler（第 66 讲）深挖的地方。
 
 ## 第四步：核对真实模型
 
-最后用标定好的屋顶预测真实模型的速度，再实际跑一遍对比。decode 批 1 时，每个 token 要把权重读一遍，速度上限 = 带宽 ÷ 权重字节数：
+最后把标定结果带回真实模型。先按批 1、短上下文、每步把全部参数顺序读一遍做粗估。每秒能读多少字节，除以每遍的权重字节数，就得到每秒能扫多少遍。先用标称带宽算一轮，拿到拷贝实测后再换掉分子。
 
 - Llama-3-8B，BF16（16.1 GB）：DGX Spark 约 **17 tok/s**，H100 约 209 tok/s。
 - FP8（8.0 GB）：约 34 tok/s。
-- 4 bit（每组 128 个一个 scale，约 4.5 GB，第 90 讲）：约 **60 tok/s**。
-- Llama-3.1-70B，4 bit（39.7 GB）：约 **7 tok/s**。H100 一张卡也放得下 4 bit 的 70B，约 84 tok/s。
+- 4 bit，每 128 个权重配一个 2 字节的 scale（第 90 讲），平均 %%4/8+2/128=0.515625%% 字节。8.03B 个权重约 4.14 GB，约 **66 tok/s**。
+- Llama-3.1-70B，同样按 4 bit 算，约 36.4 GB。DGX Spark 约 **7.5 tok/s**，H100 约 **92 tok/s**。
 
-实测的速度会低于这些上限：除了读权重，还要读 KV Cache、做注意力、发射 kernel（第 89 讲）、采样。如果实测是上限的 70% 到 80%，说明推理框架已经做得不错；如果只有 30%，就该看时间线找原因了。
+全量扫描和真正的 decode 有什么出入？拿 8B 的输入嵌入表来说，%%128256\times4096%% 个 BF16 数占约 1.05 GB，查一个 token 只读一行。若只扣掉这张表，16.06 GB 变成约 15.01 GB，H100 的估计就从 209 变成约 223 tok/s。反过来，KV Cache、注意力、反量化、发射和采样又要花时间。量化文件还可能保留部分高精度层。核对时先查每步究竟读了多少，再回到第 66 讲的时间线。
 
-<Note kind="point">把理论值对上实测值分三步：用“读写大块内存”标定实际带宽，用“大矩阵乘法”标定实际算力，得到这台机器真实的屋顶；扫一遍不同算术强度的运算，看实测点是否沿屋顶走；最后用屋顶预测真实模型（decode 上限 ≈ 带宽 ÷ 权重字节数），和实测对比。偏差大的地方，就是该用 Profiler 深挖的地方。</Note>
+<Note kind="point">核对时沿着上面四步走。先用拷贝测带宽，再用方阵乘法测算力。接着扫一遍不同算术强度的运算，看实测点是否沿屋顶走；最后用屋顶预测真实模型（批 1 全量扫描估计 ≈ 带宽 ÷ 权重字节数），和实测对比。偏差大的地方，就是该用 Profiler 深挖的地方。</Note>
 
 ## 测试脚本
 
 下面的脚本在 GPU 上测上面几项，需要 PyTorch 和一张 NVIDIA GPU（在 DGX Spark 上运行即可）。它会做预热、用 CUDA 事件计时、取多次的中位数。
 
+这个脚本按 DGX Spark 记录，需支持 BF16，拷贝时要有超过 8 GB 的可用内存。预先分配输出，尽量把分配开销留在计时区间外。若换卡测试，请另存文件并与对应的预测列比较。
+
 ```python
+import json
+from pathlib import Path
+from statistics import median
 import torch
 
 def bench(fn, warmup=5, iters=20):
     for _ in range(warmup): fn()
     torch.cuda.synchronize()
     times = []
+    s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    s.record(); e.record(); e.synchronize()  # 初始化事件
     for _ in range(iters):
-        s, e = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-        s.record(); fn(); e.record(); torch.cuda.synchronize()
+        s.record(); fn(); e.record(); e.synchronize()
         times.append(s.elapsed_time(e) / 1e3)               # 秒
-    return sorted(times)[len(times) // 2]
+    return median(times)
 
-x = torch.empty(2 * 1024**3, dtype=torch.bfloat16, device="cuda")   # 4 GB
-print("读 4 GB:", bench(lambda: x.sum()))
+x = torch.randn(2_000_000_000, dtype=torch.bfloat16, device="cuda")
+y = torch.empty_like(x)
+measured = {"拷贝 4 GB": bench(lambda: y.copy_(x))}
+del x, y
 
 a = torch.randn(4096, 4096, dtype=torch.bfloat16, device="cuda")
 b = torch.randn(4096, 4096, dtype=torch.bfloat16, device="cuda")
-print("矩阵乘法 4096³:", bench(lambda: a @ b))
+c = torch.empty_like(a)
+measured["矩阵乘法 4096³（BF16）"] = bench(lambda: torch.mm(a, b, out=c))
 
 w = torch.randn(4096, 14336, dtype=torch.bfloat16, device="cuda")
 for n in [1, 8, 64, 512]:
     t = torch.randn(n, 4096, dtype=torch.bfloat16, device="cuda")
-    print(f"线性层，{n} 个 token:", bench(lambda: t @ w))
+    out = t.new_empty((n, 14336))
+    measured[f"线性层，{n} 个 token"] = bench(lambda: torch.mm(t, w, out=out))
+
+data = json.dumps(measured, ensure_ascii=False, indent=2)
+Path("spark.json").write_text(data, encoding="utf-8")
+print(data)
 ```
 
 端到端的 decode 速度，可以用 vLLM、SGLang 或 llama.cpp 跑一个批 1 的生成任务，记录稳定后的每秒 token 数。
 
+记下模型版本、量化格式、提示长度和生成长度，关闭提前停止或按实际生成数计。若第一个和第 %%N%% 个 token 到达的时间分别为 %%t_1%% 和 %%t_N%%，中间只有 %%N-1%% 个间隔。用 %%(N-1)/(t_N-t_1)%% 计算生成速度，首个 token 之前的 prefill 单独计时。
+
 ## 用代码复现
 
-下面的代码给出两台机器的屋顶和各项测试的理论时间，以及几种模型、精度下 decode 的速度上限。作者实测后，把时间填进 `measured`，表格最后一列就会显示实测值和它占理论的比例。
+下面的代码单独运行就能算出理论值。同一目录有 `spark.json` 时，最后一列还会给出实测用时、有效带宽或算力，以及相对理论上限的吞吐比例。两边工作量相同，吞吐之比就等于理论时间除以实测时间。
 
 ```python
-# 理论预测：DGX Spark 与 H100。DGX Spark 的 BF16 稠密算力是由公开的“FP4 约 1 PFLOPS（稀疏）”按每降一级精度翻倍推算的，待核实
+import json
+from pathlib import Path
+# DGX Spark 的 BF16 峰值是假设
 GPUS = {"DGX Spark": (125e12, 273e9), "H100": (989e12, 3.35e12)}
-measured = {}   # 作者在 DGX Spark 上运行测试脚本后，把实测时间（秒）填在这里，例如 measured["读 4 GB"] = ...
+path = Path("spark.json")
+measured = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 def t(F, BW, flops, bytes_): return max(flops / F, bytes_ / BW)
 
-tests = {"读 4 GB": (0, 4e9), "矩阵乘法 4096³（BF16）": (2 * 4096**3, 3 * 4096**2 * 2)}
+tests = {"拷贝 4 GB": (0, 8e9), "矩阵乘法 4096³（BF16）": (2 * 4096**3, 3 * 4096**2 * 2)}
 for b in [1, 8, 64, 512]:                                # Llama-3-8B 的 FFN 上投影 4096 × 14336
     tests[f"线性层，{b} 个 token"] = (2 * b * 4096 * 14336, 2 * (4096 * 14336 + b * (4096 + 14336)))
 
@@ -125,13 +144,18 @@ print("测试 | DGX Spark 预测 | H100 预测 | 实测（DGX Spark）")
 for name, (fl, by) in tests.items():
     p = [t(F, BW, fl, by) for F, BW in GPUS.values()]
     m = measured.get(name)
-    print(f"{name} | {p[0] * 1e3:8.3f} ms | {p[1] * 1e3:7.3f} ms | {f'{m * 1e3:.3f} ms（理论的 {p[0] / m:.0%}）' if m else '待测'}")
+    result = "待测"
+    if m and m > 0:
+        rate = f"{fl / m / 1e12:.2f} TFLOPS" if fl else f"{by / m / 1e9:.1f} GB/s"
+        result = f"{m*1e3:.3f} ms，{rate}，吞吐比 {p[0]/m:.1%}"
+    print(f"{name} | {p[0] * 1e3:8.3f} ms | {p[1] * 1e3:7.3f} ms | {result}")
 
-# 端到端：decode 一个请求（批 1），每个 token 要把权重读一遍
-for name, n, bytes_per in [("Llama-3-8B BF16", 8.03e9, 2), ("Llama-3-8B FP8", 8.03e9, 1), ("Llama-3-8B 4 bit", 8.03e9, 0.5625),
-                           ("Llama-3.1-70B 4 bit", 70.6e9, 0.5625)]:
+# 全量扫描估算，忽略其他开销
+int4 = 0.5 + 2 / 128
+for name, n, bytes_per in [("Llama-3-8B BF16", 8.03e9, 2), ("Llama-3-8B FP8", 8.03e9, 1), ("Llama-3-8B 4 bit", 8.03e9, int4),
+                           ("Llama-3.1-70B 4 bit", 70.6e9, int4)]:
     w = n * bytes_per
-    print(f"{name}：权重 {w / 1e9:5.1f} GB → DGX Spark 上限 {273e9 / w:5.1f} tok/s，H100 上限 {3.35e12 / w if w < 80e9 else 0:5.1f} tok/s")
+    print(f"{name}：权重 {w / 1e9:5.1f} GB → DGX Spark 估算 {273e9 / w:5.1f} tok/s，H100 估算 {3.35e12 / w if w < 80e9 else 0:5.1f} tok/s")
 ```
 
 输出：
@@ -140,28 +164,28 @@ for name, n, bytes_per in [("Llama-3-8B BF16", 8.03e9, 2), ("Llama-3-8B FP8", 8.
 DGX Spark：BF16 125 TFLOPS，带宽 273 GB/s，屋脊点 458
 H100：BF16 989 TFLOPS，带宽 3350 GB/s，屋脊点 295
 测试 | DGX Spark 预测 | H100 预测 | 实测（DGX Spark）
-读 4 GB |   14.652 ms |   1.194 ms | 待测
+拷贝 4 GB |   29.304 ms |   2.388 ms | 待测
 矩阵乘法 4096³（BF16） |    1.100 ms |   0.139 ms | 待测
 线性层，1 个 token |    0.430 ms |   0.035 ms | 待测
 线性层，8 个 token |    0.431 ms |   0.035 ms | 待测
 线性层，64 个 token |    0.439 ms |   0.036 ms | 待测
 线性层，512 个 token |    0.499 ms |   0.061 ms | 待测
-Llama-3-8B BF16：权重  16.1 GB → DGX Spark 上限  17.0 tok/s，H100 上限 208.6 tok/s
-Llama-3-8B FP8：权重   8.0 GB → DGX Spark 上限  34.0 tok/s，H100 上限 417.2 tok/s
-Llama-3-8B 4 bit：权重   4.5 GB → DGX Spark 上限  60.4 tok/s，H100 上限 741.7 tok/s
-Llama-3.1-70B 4 bit：权重  39.7 GB → DGX Spark 上限   6.9 tok/s，H100 上限  84.4 tok/s
+Llama-3-8B BF16：权重  16.1 GB → DGX Spark 估算  17.0 tok/s，H100 估算 208.6 tok/s
+Llama-3-8B FP8：权重   8.0 GB → DGX Spark 估算  34.0 tok/s，H100 估算 417.2 tok/s
+Llama-3-8B 4 bit：权重   4.1 GB → DGX Spark 估算  65.9 tok/s，H100 估算 809.1 tok/s
+Llama-3.1-70B 4 bit：权重  36.4 GB → DGX Spark 估算   7.5 tok/s，H100 估算  92.0 tok/s
 ```
 
-前两行是两台机器的屋顶。表格是各项测试的理论时间，“待测”一栏等实测后填入。最后四行是 decode 的速度上限。
+前两行是两台机器的屋顶。表格是各项测试的理论时间，“待测”一栏等实测后填入。最后四行是 decode 的速度估算。
 
 ## 容易混淆的地方
 
-1. **理论值是上限，不是预测的“应该值”。**实测达到 70% 到 90% 是正常的；达到 100% 以上，多半是测量有问题（比如没有同步、数据在缓存里）。
+1. **先核对口径。**超过估算时，先看是否计入读和写、事件是否同步、数据是否命中缓存，再核对峰值假设。低于估算时，也要按形状和负载分别比较。
 2. **统一内存不是 HBM。**DGX Spark 的 CPU 和 GPU 共享 LPDDR5x 内存，容量大、不用在 CPU 和 GPU 之间拷贝，但带宽远低于 HBM。它适合放大模型做开发和实验，而不是高吞吐的服务。
 3. **测出来的效率因运算而异。**带宽区和算力区的效率不同，不同形状的矩阵乘法效率也不同。最好针对自己关心的运算分别测。
 
 ## 回顾
 
-规格表给的是理想条件下的上限，实际能达到多少要测。方法是：用读写大块内存标定实际带宽，用大矩阵乘法标定实际算力，得到机器真实的屋顶；扫一遍不同 token 数的线性层，看实测点是否沿屋顶走；再用屋顶预测真实模型的速度（decode 上限 ≈ 带宽 ÷ 权重字节数）并实测核对。DGX Spark 带宽约 273 GB/s，Llama-3-8B BF16 的 decode 上限约 17 tok/s，4 bit 约 60 tok/s，128 GB 的统一内存能放下 4 bit 的 70B（上限约 7 tok/s）。实测值待作者在 DGX Spark 上测量后填入。
+规格表给的是理想条件下的峰值，实际能达到多少要测。方法是：用读写大块内存标定实际带宽，用大矩阵乘法标定实际算力，得到机器在这两种负载下的参考值；扫一遍不同 token 数的线性层，看实测点是否沿屋顶走；再用屋顶预测真实模型的速度（decode 全量扫描估算值 ≈ 带宽 ÷ 权重字节数）并实测核对。DGX Spark 带宽约 273 GB/s，Llama-3-8B BF16 的 decode 全量扫描估算值约 17 tok/s，4 bit 约 66 tok/s，128 GB 的统一内存能放下 4 bit 的 70B（全量扫描估算值约 7.5 tok/s）。把实测时间代回去，再看哪里值得深挖。
 
 第 8 篇到这里结束：我们有了估算和测量单机性能的完整工具。下一篇进入推理本身：一个请求从输入提示到输出第一个字、再到一个个字往外蹦，经历了两个性质完全不同的阶段。下一讲：**Prefill 与 Decode**。

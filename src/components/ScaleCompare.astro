@@ -1,6 +1,6 @@
 ---
 // 同一次通信在两种组织方式下的耗时（公式与第 65 讲的代码相同）：64 张卡。
-// A：8 台 8 卡服务器（机内 NVLink 450 GB/s，机间每卡 50 GB/s，按轨道 8 条并行）；B：64 张卡在一个 NVLink 域（每卡 900 GB/s）。
+// B、C：同一个 64 卡域，每卡分别 450 和 900 GB/s。
 // All-Reduce：A 用分层（机内 Reduce-Scatter → 机间 All-Reduce 1/8 → 机内 All-Gather），B 取 Ring 和 Tree 中快的；All-to-All：A 的 56/63 走网卡。
 // 读者可以：切换集合通信，调消息大小，看两种组织方式的耗时和构成。
 interface Props { title?: string; caption?: string }
@@ -12,7 +12,7 @@ const { title = 'scale-out 与 scale-up：同一次通信', caption } = Astro.pr
     <div class="ai-gt-pre ai-pc-sets" data-group="c"><button data-v="ar" aria-pressed="true">All-Reduce</button><button data-v="a2a" aria-pressed="false">All-to-All</button></div>
     <label class="ai-tl-lr"><span>每卡数据 <b data-mv></b></span><input type="range" min="0" max="6" step="1" value="5" data-m /></label>
   </div>
-  <div data-svg></div>
+  <div class="hw-diagram" data-svg tabindex="0" role="region" aria-label={title}></div>
   <div class="ai-cg-eq" data-eq></div>
   {caption && <figcaption class="ai-fig-cap">{caption}</figcaption>}
 </figure>
@@ -22,11 +22,11 @@ const { title = 'scale-out 与 scale-up：同一次通信', caption } = Astro.pr
   function calc(c: string, m: number) {
     if (c === 'ar') {
       const intra = 2 * (7 * ANV + 7 / 8 * m / 450e9), inter = 2 * 7 * (ANET + m / 8 / 8 / 50e9);
-      const B = Math.min(2 * 63 * (ANV + m / 64 / 900e9), 12 * ANV + 2 * m / 900e9);
-      return { A: [['机内 NVLink', intra], ['机间网络', inter]] as [string, number][], B };
+      const domain = (bw: number) => Math.min(2 * 63 * (ANV + m / 64 / bw), 12 * ANV + 2 * m / bw);
+      return { A: [['机内 NVLink', intra], ['机间网络', inter]] as [string, number][], B: domain(450e9), C: domain(900e9) };
     }
     const nv = 7 / 63 * m / 450e9, net = 56 / 63 * m / 50e9;
-    return { A: [['机内 NVLink（同时进行，被藏住）', 0], ['机间网络', Math.max(nv, net) + 2 * ANET]] as [string, number][], B: m / 900e9 + 2 * ANV };
+    return { A: [['机内 NVLink（同时进行，被藏住）', 0], ['机间网络', Math.max(nv, net) + 2 * ANET]] as [string, number][], B: m / 450e9 + 2 * ANV, C: m / 900e9 + 2 * ANV };
   }
   function init(fig: HTMLElement) {
     let c = 'ar';
@@ -35,16 +35,17 @@ const { title = 'scale-out 与 scale-up：同一次通信', caption } = Astro.pr
     const fmtT = (t: number) => (t >= 1e-3 ? `${(t * 1e3).toFixed(2)} ms` : `${(t * 1e6).toFixed(0)} μs`);
     function draw() {
       const m = MS[Number(mIn.value)], r = calc(c, m); fig.querySelector('[data-mv]')!.textContent = fmtB(m);
-      const tA = r.A.reduce((a, x) => a + x[1], 0), mx = Math.max(tA, r.B), sx = 400 / mx;
-      let s = '<svg class="ai-tl-svg" viewBox="0 0 600 110">';
+      const tA = r.A.reduce((a, x) => a + x[1], 0), mx = Math.max(tA, r.B), sx = 350 / mx;
+      let s = '<svg class="ai-tl-svg" viewBox="0 0 600 155">';
       s += `<text class="ai-al-gl" x="150" y="30" text-anchor="end">A：8 台 × 8 卡</text>`;
       let x = 156; r.A.forEach(([n, t], i) => { if (t > 0) { s += `<rect class="${i === 0 ? 'ai-sc-nv' : 'ai-sc-net'}" x="${x}" y="16" width="${t * sx}" height="22"><title>${n} ${fmtT(t)}</title></rect>`; x += t * sx; } });
       s += `<text class="ai-al-gl" x="${x + 4}" y="31">${fmtT(tA)}</text>`;
-      s += `<text class="ai-al-gl" x="150" y="72" text-anchor="end">B：64 卡一个域</text><rect class="ai-sc-nv" x="156" y="58" width="${r.B * sx}" height="22"/><text class="ai-al-gl" x="${160 + r.B * sx}" y="73">${fmtT(r.B)}</text>`;
-      s += `<text class="ai-al-gl" x="156" y="102">蓝：走 NVLink；琥珀：走机间网络</text>`;
+      s += `<text class="ai-al-gl" x="150" y="72" text-anchor="end">B：域内 450 GB/s</text><rect class="ai-sc-nv" x="156" y="58" width="${r.B * sx}" height="22"/><text class="ai-al-gl" x="${160 + r.B * sx}" y="73">${fmtT(r.B)}</text>`;
+      s += `<text class="ai-al-gl" x="150" y="114" text-anchor="end">C：域内 900 GB/s</text><rect class="ai-sc-nv" x="156" y="100" width="${r.C * sx}" height="22"/><text class="ai-al-gl" x="${160 + r.C * sx}" y="115">${fmtT(r.C)}</text>`;
+      s += `<text class="ai-al-gl" x="156" y="146">蓝：走 NVLink；琥珀：走机间网络</text>`;
       fig.querySelector<HTMLElement>('[data-svg]')!.innerHTML = s + '</svg>';
-      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `${c === 'ar' ? 'All-Reduce' : 'All-to-All'}，每卡 ${fmtB(m)}：A ${fmtT(tA)}（${r.A.filter((x) => x[1] > 0).map(([n, t]) => `${n} ${fmtT(t)}`).join(' + ')}），B ${fmtT(r.B)}，B 快 ${(tA / r.B).toFixed(1)} 倍。`
-        + `<br><span class="ai-faint">${c === 'ar' ? 'All-Reduce 可以分层做：先在机内把数据缩成 1/8，机间网络只传 1/8，所以 A 的劣势不算太大。' : 'All-to-All 是每张卡和每张卡交换不同的数据，没法先在机内“缩小”，A 里 56/63 的数据都要挤过 50 GB/s 的网卡。这是超节点收益最大的通信。'}</span>`;
+      fig.querySelector<HTMLElement>('[data-eq]')!.innerHTML = `${c === 'ar' ? 'All-Reduce' : 'All-to-All'}，每卡 ${fmtB(m)}：A ${fmtT(tA)}（${r.A.filter((x) => x[1] > 0).map(([n, t]) => `${n} ${fmtT(t)}`).join(' + ')}），B ${fmtT(r.B)}，C ${fmtT(r.C)}。<br>A → B 加速比 ${(tA/r.B).toFixed(2)}，B → C 加速比 ${(r.B/r.C).toFixed(2)}。`
+        + `<br><span class="ai-faint">${c === 'ar' ? 'A 中每卡负责 1/8 的分片，跨机走 14 轮，每轮发 1/64。B 和 C 取环与理想流水树的较短时间。' : 'A 中有 56/63 的数据走网卡。机内外并发，图中只计较慢的一路和两次启动。'}</span>`;
     }
     mIn.addEventListener('input', draw);
     fig.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-group] [data-v]'); if (!b) return; c = b.dataset.v!; fig.querySelectorAll('[data-group] [data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false')); draw(); });
