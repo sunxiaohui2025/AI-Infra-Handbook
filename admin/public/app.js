@@ -1,4 +1,4 @@
-// AI Infra 学习实时脉搏 (Live Pulse) —— 前端逻辑
+// AI Infra Handbook 实时在线 (Live Pulse) —— 前端逻辑
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
