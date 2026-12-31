@@ -52,7 +52,9 @@ ADMIN_PASSWORD=你的口令 PORT=8787 node server.js
 | 反馈意见（后台管理） | 用户通过 `/feedback` 提交的留言，含联系方式/IP/状态，可标记 处理/忽略/重置，逐条回复。**需管理员登录**；访客在后台看不到该标签。公开的 `/api/board` 仍可读（只返回可公开字段），网站「留言板」页与顶栏入口用 |
 | PDF电子书下载 | 顶栏「全文PDF」点击次数（累计 + 今日 `today`）。累计值含 `PDF_DOWNLOAD_BASE` = 300 的历史补偿基数（统计上线前的下载未被记录），今日下载为当天真实上报数。走独立的 `/api/admin/pdfstats`（3 分钟缓存），不混入访问 PV/UV；前台点击时上报 `/api/pdfdl` |
 
-> **停留时长**：前端页面加载后每 60 秒心跳上报一次 `/api/dwell`（离开/切后台时补发剩余时长），只计“页面可见”的时间。上报的是距上次心跳的真实秒数，放宽间隔不影响累计值，但 D1 写入次数降到原来的 1/3。后端在 `pageviews.dwell` 列累加秒数，热度/总览/访客明细都带 `dwell`（总秒）与 `avgDwell`（平均秒）。
+> **统计口径**　本地 SQLite 和 Cloudflare D1 共用 [metrics.js](./metrics.js)。日期按北京时间自然日，含今天。按浏览器匿名 ID 去重。相邻浏览间隔超过 30 分钟划为新访问。累计回访率为访问至少两次的访客数除以累计访客数，保留一位小数。
+>
+> **停留时长**　前台每 60 秒上报，隐藏或离开时补报，连续 5 分钟无操作暂停，重新操作后恢复。历史记录无法补判空闲。统计汇总每页最多 5400 秒，均值含零秒页。
 
 ## 接口
 
@@ -148,7 +150,7 @@ sh admin/deploy/deploy-cloudflare.sh
 
 `/admin`（无斜杠）会自动 302 到 `/admin/`；站点页面、`/admin/*` 走静态资源，`/api/*` 由 Worker 处理并读写 D1。
 
-> **后台口令**：`wrangler.jsonc` 的 `vars.ADMIN_PASSWORD` 里有一个默认口令（`infra2026`），部署后即可登录 `/admin`。仓库是私有的，所以能放这里；若想改用密文且不落库，可在 Worker 控制台 **Settings → Variables and Secrets** 加一个 `ADMIN_PASSWORD` 密文，它会优先于 `vars`。
+> **后台口令**请使用 `npx wrangler secret put ADMIN_PASSWORD` 设置，切勿把口令写入仓库。
 
 > 若部署报 `binding DB of type d1 must have a valid database_id`（code 10021），说明 D1 还没建、`wrangler.jsonc` 里的 `database_id` 还是占位符 `__D1_ID__`。用上面任一方式跑一次（脚本会自动建库并写入真实 id）即可；别手动跑 `wrangler deploy`。
 

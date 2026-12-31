@@ -633,3 +633,7 @@ button.mini { padding: 3px 9px; font-size: 12px; }
 /* 删除按钮（反馈） */
 .mini.danger { color: var(--danger); border-color: #fca5a5; }
 .mini.danger:hover { background: #fef2f2; border-color: var(--danger); color: var(--danger); }
+
+.metric-notes { margin: -5px 0 20px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+.metric-notes summary { cursor: pointer; width: fit-content; }
+.metric-notes p { max-width: 76em; margin: .5em 0; }

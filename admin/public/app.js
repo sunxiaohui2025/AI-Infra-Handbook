@@ -141,16 +141,16 @@ function updateLocatedCount(located, cities) {
 }
 
 /* 核心 KPI 卡片（恢复最初清晰统计维度） */
-let pdfStats = { total: 0, today: 0 };
+let pdfStats = { total: '—', today: '—' };
 function renderKpis(k) {
   if (!k) return;
   const cards = [
     { k: '总访问量 (PV)', v: k.totalPv, h: `独立访客 ${k.totalUv}` },
-    { k: '独立访客 (UV)', v: k.totalUv, h: `累计回访访客占比 ${k.returnRate}%` },
+    { k: '独立访客 (UV)', v: k.totalUv, h: `${k.returningVisitors == null ? "回访数据待更新" : "回访 " + k.returningVisitors + " 人 · " + k.returnRate + "%"}` },
     { k: '今日访问', v: k.today, h: `今日独立访客 ${k.todayUv}` },
-    { k: '近 7 天訪問', v: k.weekPv, h: `新增访客 ${k.newVisitors}` },
-    { k: '平均停留', v: fmtDur(k.avgDwell), h: `累计停留 ${fmtDur(k.totalDwell)}` },
-    { k: 'PDF电子书下载', v: pdfStats.total, h: `今日下载 ${pdfStats.today}`, id: 'kpiPdf' },
+    { k: '近 7 天访问', v: k.weekPv, h: `新增访客 ${k.newVisitors}` },
+    { k: '单页平均停留', v: fmtDur(k.avgDwell), h: `累计停留 ${fmtDur(k.totalDwell)}` },
+    { k: 'PDF 下载点击', v: pdfStats.total, h: `今日点击 ${pdfStats.today}`, id: 'kpiPdf' },
   ];
   $('#kpis').innerHTML = cards.map((c) =>
     `<div class="kpi"${c.id ? ` id="${c.id}"` : ''}><div class="k">${c.k}</div><div class="v ${c.cls || ''}">${c.v}</div><div class="hint">${c.h}</div></div>`
@@ -169,7 +169,7 @@ function updatePdfCard(p) {
   const v = card.querySelector('.v');
   const h = card.querySelector('.hint');
   if (v) { v.textContent = String(p.total); v.classList.remove('small'); }
-  if (h) h.textContent = '今日下载 ' + p.today;
+  if (h) h.textContent = '今日点击 ' + p.today;
 }
 
 /* 全球学习地图渲染：节点来自真实访客 IP 地理位置（最近 30 分钟活跃） */
@@ -409,7 +409,7 @@ async function loadVisitors() {
       <td class="mono">${v.ip || '—'}</td>
       <td class="num">${fmt(v.first_seen)}</td>
       <td class="num">${fmt(v.last_seen)}</td>
-      <td class="num">${v.visit_count}</td>
+      <td class="num">${Math.max(0, v.visit_count - 1)}</td>
       <td class="num">${v.page_views}</td>
       <td class="num">${fmtDur(v.dwell)}</td>
       <td class="mono">${v.last_path || ''}</td>

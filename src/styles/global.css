@@ -450,17 +450,6 @@ body.is-read .ai-top { background: var(--surface-glass); }
 .ai-top-sph-pop { position: absolute; top: calc(100% + 12px); right: 0; display: none; z-index: 30; }
 .ai-top-sph:hover .ai-top-sph-pop, .ai-top-sph:focus-within .ai-top-sph-pop { display: block; }
 .ai-top-sph-pop img { display: block; width: 168px; height: auto; border-radius: var(--radius-md); background: #fff; border: 1px solid var(--line); padding: 6px; box-shadow: var(--shadow-pop); }
-/* 邮箱：点开显示地址，一键复制 */
-.ai-top-mail { position: relative; }
-.ai-top-mail-icon { display: block; flex: none; }
-.ai-top-mail-pop { position: absolute; top: calc(100% + 12px); right: 0; z-index: 30; display: none; flex-direction: column; gap: 6px; min-width: 236px; padding: 10px 12px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-pop); cursor: default; }
-.ai-top-mail[aria-expanded="true"] .ai-top-mail-pop { display: flex; }
-.ai-top-mail-title { font-size: 11px; line-height: 14px; color: var(--ink-3); letter-spacing: .04em; }
-.ai-top-mail-row { display: flex; align-items: center; gap: 10px; }
-.ai-top-mail-addr { font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--ink); white-space: nowrap; user-select: all; }
-.ai-top-mail-copy { flex: none; height: 22px; padding: 0 9px; font-size: 11px; line-height: 20px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--surface); color: var(--ink-2); cursor: pointer; }
-.ai-top-mail-copy:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-.ai-top-mail-copy.is-done { color: #16a34a; border-color: #16a34a; background: transparent; }
 .ai-brand { font-size: 16px; }
 .ai-brand i { width: 12px; height: 12px; border-radius: 3px; }
 .ai-searchbtn { flex: none; width: 100%; margin: 0; height: 36px; border-color: var(--line); background: var(--surface); border-radius: var(--radius-pill); padding: 0 8px 0 16px; }

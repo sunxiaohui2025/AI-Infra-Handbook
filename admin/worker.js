@@ -1,3 +1,4 @@
+import { windows, overviewSql, visitorSql, trendSql, summarize } from './metrics.js';
 // AI Infra 课程 · 运营后台 —— Cloudflare Worker 版（D1 存储）
 // 功能与 admin/server.js + admin/db.js 等价，只是跑在 Cloudflare Workers 上。
 //
@@ -290,60 +291,15 @@ async function getLivePresence(env) {
 
 /* ---------- 运营指标 ---------- */
 async function getDashboard(env) {
-  const dayAgo = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const weekAgo = new Date(Date.now() - 7 * 3600 * 1000 * 24).toISOString();
-  const startDay = new Date(Date.now() - 29 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-
-  // 合并同表聚合，减少全表扫描次数（每次扫描都计入 D1 rows_read）
-  const total = await env.DB.prepare(
-    `SELECT COUNT(*) AS c, COUNT(DISTINCT vid) AS u,
-            COALESCE(SUM(dwell),0) AS s, COALESCE(AVG(dwell),0) AS a
-     FROM pageviews`
-  ).first();
-  const today = await env.DB.prepare('SELECT COUNT(*) AS c, COUNT(DISTINCT vid) AS u FROM pageviews WHERE ts >= ?').bind(dayAgo).first();
-  const week = await env.DB.prepare('SELECT COUNT(*) AS c, COUNT(DISTINCT vid) AS u FROM pageviews WHERE ts >= ?').bind(weekAgo).first();
-  const nv = await env.DB.prepare('SELECT COUNT(DISTINCT vid) AS u FROM visitors WHERE first_seen >= ?').bind(weekAgo).first();
-  // 一次扫 visitors 同时得到「总访客数」与「回访访客数」
-  const visAgg = await env.DB.prepare(
-    `SELECT COUNT(*) AS c, COALESCE(SUM(CASE WHEN visit_count > 1 THEN 1 ELSE 0 END), 0) AS ret FROM visitors`
-  ).first();
+  const w = windows();
+  const pages = await env.DB.prepare(overviewSql).bind(w.today, w.week).first();
+  const visitors = await env.DB.prepare(visitorSql).bind(w.week).first();
+  const trend = await env.DB.prepare(trendSql).bind(w.month).all();
   const fb = await env.DB.prepare("SELECT COUNT(*) AS c FROM feedback WHERE status = 'new'").first();
-  const dwell = { s: total.s, a: total.a };
-  const ret = { c: visAgg.ret };
-  const totalVis = { c: visAgg.c };
-
-  // 每讲热度：总览只需前 20 条，缩小 limit 以减少全表聚合读取量
-  const lectures = await getLectureRanking(env, 20);
-
-  // 近 30 天走势（补零）：dw=当日累计停留，avgD=当日每页平均停留
-  // 均值对「挂机/忘关标签页」的超长会话极敏感：单页停留 > 90 分钟按 90 分钟封顶
-  const raw = await env.DB.prepare(
-    `SELECT substr(ts, 1, 10) AS d, COUNT(*) AS pv, COUNT(DISTINCT vid) AS uv,
-            COALESCE(SUM(dwell),0) AS dw, ROUND(AVG(MIN(dwell, 5400)), 1) AS avgD
-     FROM pageviews WHERE ts >= ? GROUP BY d ORDER BY d`
-  ).bind(startDay).all();
-  const map = {};
-  for (const r of raw.results) map[r.d] = { pv: r.pv, uv: r.uv, dw: r.dw || 0, avgD: r.avgD || 0 };
-  const series = [];
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 24 * 3600 * 1000).toISOString().slice(0, 10);
-    series.push({ d, pv: (map[d] || { pv: 0 }).pv, uv: (map[d] || { uv: 0 }).uv, dw: (map[d] || { dw: 0 }).dw, avgD: (map[d] || { avgD: 0 }).avgD });
-  }
-
-  const presence = await getLivePresence(env);
-
   return {
-    kpi: {
-      totalPv: total.c, totalUv: total.u,
-      today: today.c, todayUv: today.u,
-      weekPv: week.c, weekUv: week.u,
-      newVisitors: nv.u, totalVisitors: totalVis.c,
-      returnRate: ret.c, newFeedback: fb.c,
-      avgDwell: dwell.a, totalDwell: dwell.s,
-    },
-    series,
-    lectures: lectures.slice(0, 20),
-    ...presence,
+    ...summarize(w, pages, visitors, trend.results, fb.c),
+    lectures: await getLectureRanking(env, 20),
+    ...await getLivePresence(env),
   };
 }
 
@@ -358,10 +314,10 @@ async function getLectureRanking(env, limit = 100) {
         title,
         COUNT(*) AS views,
         COUNT(DISTINCT vid) AS uv,
-        COALESCE(SUM(dwell), 0) AS dwell,
-        ROUND(AVG(dwell), 1) AS avgDwell,
+        COALESCE(SUM(MIN(dwell,5400)), 0) AS dwell,
+        ROUND(AVG(MIN(dwell,5400)), 1) AS avgDwell,
         MAX(ts) AS latest_ts
-     FROM pageviews
+     FROM pageviews WHERE path LIKE '/l/%'
      GROUP BY path
      ORDER BY views DESC
      LIMIT ?`
@@ -372,7 +328,7 @@ async function getLectureRanking(env, limit = 100) {
 async function getVisitorList(env, limit = 100) {
   const rows = await env.DB.prepare(
     `SELECT v.vid, v.ip, v.first_seen, v.last_seen, v.visit_count, v.page_views, v.pages, v.ua, v.last_path,
-        (SELECT COALESCE(SUM(dwell),0) FROM pageviews WHERE vid = v.vid) AS dwell
+        (SELECT COALESCE(SUM(MIN(dwell,5400)),0) FROM pageviews WHERE vid = v.vid) AS dwell
      FROM visitors v ORDER BY v.last_seen DESC LIMIT ?`
   ).bind(limit).all();
   return rows.results;
@@ -444,10 +400,10 @@ async function addPdfDownload(env, { vid, ua, ref }) {
   return { ok: true };
 }
 async function getPdfStats(env) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = windows().today;
   const total = await env.DB.prepare('SELECT COUNT(*) AS c FROM pdf_downloads').first();
   const tod = await env.DB.prepare(
-    `SELECT COUNT(*) AS c FROM pdf_downloads WHERE substr(ts, 1, 10) = ?`
+    `SELECT COUNT(*) AS c FROM pdf_downloads WHERE ts >= ?`
   ).bind(today).first();
   return { total: total.c + PDF_DOWNLOAD_BASE, today: tod.c };
 }
@@ -473,10 +429,14 @@ function l1For(env) {
 
 async function withCache(env, name, ttlMs, producer, persist = true) {
   const now = Date.now();
+  // 不复用旧版口径或前一天的聚合结果。
+  const dated = name === 'stats' || name === 'pdfstats' || name === 'lectures';
+  const cutoff = dated ? windows(now).midnight : 0;
+  if (dated) name += ':v2';
   // L1 只短暂持有：过期后会去读 L2（仅 1 行），从而感知其他 isolate 做的缓存失效。
   // 若 L1 也持有 1 小时，别的 isolate 删掉 L2 后本机仍会返回旧数据直到 TTL 结束。
   // persist=false（presence）没有 L2，L1 只能自己撑满整个 TTL。
-  const l1TtlMs = persist ? Math.min(ttlMs, L1_MAX_TTL_MS) : ttlMs;
+  const l1TtlMs = persist ? Math.min(ttlMs, L1_MAX_TTL_MS, dated ? cutoff + 86400000 - now : Infinity) : ttlMs;
   const l1Cache = l1For(env);
   const l1 = l1Cache.get(name);
   if (l1 && l1.until > now) return l1.value;
@@ -489,9 +449,9 @@ async function withCache(env, name, ttlMs, producer, persist = true) {
       ).bind(name).first();
       if (row) {
         const age = now - Date.parse(row.updated_at);
-        if (Number.isFinite(age) && age < ttlMs) {
+        if (Number.isFinite(age) && age < ttlMs && Date.parse(row.updated_at) >= cutoff) {
           const value = JSON.parse(row.value);
-          l1Cache.set(name, { until: now + l1TtlMs, value });
+          l1Cache.set(name, { until: now + Math.min(l1TtlMs, ttlMs - age), value });
           return value;
         }
       }

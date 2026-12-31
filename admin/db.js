@@ -1,3 +1,4 @@
+import { windows, overviewSql, visitorSql, trendSql, summarize } from './metrics.js';
 // 运营后台数据库层：用 Node 内置 node:sqlite（Node 22.5+），零 npm 依赖。
 // 数据文件默认放在 admin/data/app.db，可通过环境变量 AI_DB 覆盖。
 import { DatabaseSync } from 'node:sqlite';
@@ -161,37 +162,10 @@ export function addDwell({ vid, id, dt }) {
 
 /* ---------- 运营指标 ---------- */
 
-const kpiOne = db.prepare(`
-  SELECT COUNT(*) AS c, COUNT(DISTINCT vid) AS u FROM pageviews
-`);
-const kpiSince = db.prepare(`
-  SELECT COUNT(*) AS c, COUNT(DISTINCT vid) AS u FROM pageviews WHERE ts >= ?
-`);
-const visitorsSince = db.prepare(`
-  SELECT COUNT(DISTINCT vid) AS u FROM visitors WHERE first_seen >= ?
-`);
-const returnRate = db.prepare(`
-  SELECT COUNT(*) AS c FROM visitors WHERE visit_count > 1
-`);
-const totalVisitors = db.prepare(`SELECT COUNT(*) AS c FROM visitors`);
-const dwellAgg = db.prepare(`SELECT COALESCE(SUM(dwell),0) AS s, COALESCE(AVG(dwell),0) AS a FROM pageviews`);
-const dailySeries = db.prepare(`
-  SELECT substr(ts, 1, 10) AS d,
-         COUNT(*) AS pv,
-         COUNT(DISTINCT vid) AS uv,
-         COALESCE(SUM(dwell),0) AS dw,
-         -- 今日均值对「挂机/忘关标签页」的超长会话极敏感：单页停留 > 90 分钟按 90 分钟封顶
-         ROUND(AVG(MIN(dwell, 5400)), 1) AS avgD
-  FROM pageviews
-  WHERE ts >= ?
-  GROUP BY d ORDER BY d
-`);
-// 用 MAX(ts) + bare column 一次扫描取最新标题，避免每个 path 再查一次（N+1）。
-// SQLite 语义：查询含唯一 MAX() 时，未聚合列取自 MAX 所在行。
 const topPages = db.prepare(`
   SELECT path, title, MAX(ts) AS latest_ts,
          COUNT(*) AS views, COUNT(DISTINCT vid) AS uv,
-         COALESCE(SUM(dwell),0) AS dwell, ROUND(AVG(dwell),1) AS avgDwell
+         COALESCE(SUM(MIN(dwell,5400)),0) AS dwell, ROUND(AVG(MIN(dwell,5400)),1) AS avgDwell
   FROM pageviews
   WHERE path LIKE ?
   GROUP BY path
@@ -200,7 +174,7 @@ const topPages = db.prepare(`
 `);
 const visitorList = db.prepare(`
   SELECT v.vid, v.ip, v.first_seen, v.last_seen, v.visit_count, v.page_views, v.pages, v.ua, v.last_path,
-         (SELECT COALESCE(SUM(dwell),0) FROM pageviews WHERE vid = v.vid) AS dwell
+         (SELECT COALESCE(SUM(MIN(dwell,5400)),0) FROM pageviews WHERE vid = v.vid) AS dwell
   FROM visitors v
   ORDER BY v.last_seen DESC
   LIMIT ?
@@ -213,7 +187,7 @@ const feedbackCount = db.prepare(`SELECT COUNT(*) AS c FROM feedback WHERE statu
 const hardcorePages = db.prepare(`
   SELECT path, title, MAX(ts) AS latest_ts,
          COUNT(*) AS views, COUNT(DISTINCT vid) AS uv,
-         COALESCE(SUM(dwell),0) AS dwell, ROUND(AVG(dwell),1) AS avgDwell
+         COALESCE(SUM(MIN(dwell,5400)),0) AS dwell, ROUND(AVG(MIN(dwell,5400)),1) AS avgDwell
   FROM pageviews
   WHERE path LIKE '/l/%'
   GROUP BY path
@@ -279,49 +253,13 @@ export function getRecentPageviews(limit = 15) {
 }
 
 export function getDashboard() {
-  const nowIso = new Date().toISOString();
-  const dayAgo = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-  const startDay = new Date(Date.now() - 29 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-
-  const t = kpiOne.get();
-  const td = kpiSince.get(dayAgo);
-  const tw = kpiSince.get(weekAgo);
-  const nv = visitorsSince.get(weekAgo).u;
-  const ret = returnRate.get().c;
-  const total = totalVisitors.get().c;
-  const fb = feedbackCount.get().c;
-  const dw = dwellAgg.get();
-  // 近 30 天序列补零：与部署版 worker.js 保持一致（无数据的天也占一天，平均停留为 0）
-  const rawSeries = dailySeries.all(startDay);
-  const seriesMap = {};
-  for (const r of rawSeries) seriesMap[r.d] = r;
-  const series = [];
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 24 * 3600 * 1000).toISOString().slice(0, 10);
-    const r = seriesMap[d];
-    series.push({ d, pv: r ? r.pv : 0, uv: r ? r.uv : 0, dw: r ? r.dw : 0, avgD: r ? r.avgD : 0 });
-  }
-  const hardcore = getHardcoreLectures(6);
-  const recent = getRecentPageviews(15);
-
+  const w = windows();
+  const pages = db.prepare(overviewSql).get(w.today, w.week);
+  const visitors = db.prepare(visitorSql).get(w.week);
+  const trend = db.prepare(trendSql).all(w.month);
   return {
-    kpi: {
-      totalPv: t.c,
-      totalUv: t.u,
-      today: td.c,
-      todayUv: td.u,
-      weekPv: tw.c,
-      weekUv: tw.u,
-      newVisitors: nv,
-      totalVisitors: total,
-      returnRate: total ? Math.round((ret / total) * 100) : 0,
-      newFeedback: fb,
-      avgDwell: dw.a, totalDwell: dw.s,
-    },
-    series,
-    hardcore,
-    recent,
+    ...summarize(w, pages, visitors, trend, feedbackCount.get().c),
+    hardcore: getHardcoreLectures(6),
     ...getLivePresence(),
   };
 }
@@ -400,9 +338,9 @@ export function addPdfDownload({ vid, ua = '', ref = '' }) {
   return { ok: true };
 }
 export function getPdfStats() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = windows().today;
   const total = db.prepare('SELECT COUNT(*) AS c FROM pdf_downloads').get().c;
-  const tod = db.prepare(`SELECT COUNT(*) AS c FROM pdf_downloads WHERE substr(ts, 1, 10) = ?`).get(today).c;
+  const tod = db.prepare(`SELECT COUNT(*) AS c FROM pdf_downloads WHERE ts >= ?`).get(today).c;
   return { total: total + PDF_DOWNLOAD_BASE, today: tod };
 }
 

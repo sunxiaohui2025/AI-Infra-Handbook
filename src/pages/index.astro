@@ -15,9 +15,9 @@ import { CH, PN, PREFACE, chName } from '../data/course';
           <p>从矩阵讲到 Transformer，从模型推理讲到芯片适配与调优，每讲一个技术点并配可交互组件。</p>
         </div>
         <a class="ai-hero-stats" href="/admin" target="_blank" title="点击查看 AI Infra 学习脉搏 (Live Pulse) 看板">
-          <span class="ai-hstat">全球 <b id="statCities">11 个城市</b></span>
-          <span class="ai-hstat">今日访问 <b id="statToday">606 人</b></span>
-          <span class="ai-hstat">平均停留 <b id="statAvgDwell">15 分 25 秒</b></span>
+          <span class="ai-hstat">全球 <b id="statCities">—</b></span>
+          <span class="ai-hstat">今日访客 <b id="statToday">—</b></span>
+          <span class="ai-hstat">单页平均停留 <b id="statAvgDwell">—</b></span>
         </a>
       </div>
 
@@ -51,10 +51,10 @@ import { CH, PN, PREFACE, chName } from '../data/course';
 </Base>
 
 <script>
-  // 异步获取最新统计数据，无缝替换默认值
+  import { backendUrl } from '../data/site';
   (async function initHeroStats() {
     try {
-      const res = await fetch('/api/admin/stats');
+      const res = await fetch(backendUrl('/api/admin/stats'));
       if (!res.ok) return;
       const data = await res.json();
       if (!data || !data.kpi) return;
@@ -63,20 +63,20 @@ import { CH, PN, PREFACE, chName } from '../data/course';
       // 1. 全球阅读城市
       const elCities = document.getElementById('statCities');
       if (elCities) {
-        const cityCount = (mapNodes && mapNodes.length) ? mapNodes.length : 11;
+        const cityCount = mapNodes?.length ?? 0;
         elCities.textContent = `${cityCount} 个城市`;
       }
 
       // 2. 今日访问
       const elToday = document.getElementById('statToday');
-      if (elToday && (kpi.today != null || kpi.todayUv != null)) {
-        const count = kpi.todayUv != null ? kpi.todayUv : kpi.today;
+      if (elToday && kpi.todayUv != null) {
+        const count = kpi.todayUv;
         elToday.textContent = `${count} 人`;
       }
 
       // 3. 平均停留时间
       const elAvgDwell = document.getElementById('statAvgDwell');
-      if (elAvgDwell && kpi.avgDwell) {
+      if (elAvgDwell && kpi.avgDwell != null) {
         const s = Math.round(kpi.avgDwell);
         if (s >= 3600) {
           const h = Math.floor(s / 3600);

@@ -8,7 +8,7 @@ const KEY = 'ai_vid';
 // 心跳从 20 秒放宽到 60 秒：每次上报的是「距上次心跳的真实秒数」，累计停留时长不变，
 // 但 D1 的 UPDATE 次数（rows_written / 请求量）降到原来的 1/3。
 const DWELL_INTERVAL_MS = 60000;
-const DWELL_MIN_S = 5;           // 大于 5 秒才计入，避免噪音
+const IDLE_MS = 5 * 60_000; // 连续五分钟没有操作后暂停
 
 // 本次浏览对应的 pageview id + 上次心跳时间，用于累加停留时长
 let pvId = 0;
@@ -57,34 +57,42 @@ function stopDwell() {
 /** 页面加载后启动停留统计：每 60 秒心跳一次；离开/切后台时补发剩余时长。只计“页面可见”的时间。 */
 function startDwell(vid: string) {
   stopDwell();
-  lastPing = Date.now();
-
-  dwellTimer = window.setInterval(() => {
+  let activeUntil = 0;
+  const activate = () => {
+    if (document.hidden) return;
     const now = Date.now();
-    const sec = (now - lastPing) / 1000;
-    if (document.visibilityState === 'visible' && sec >= DWELL_MIN_S) {
-      sendDwell(vid, pvId, sec);
+    if (now > activeUntil) {
+      flush();
       lastPing = now;
     }
-  }, DWELL_INTERVAL_MS);
-
-  const flush = () => {
-    const sec = (Date.now() - lastPing) / 1000;
-    if (sec >= 1) sendDwell(vid, pvId, sec);
-    lastPing = Date.now();
+    activeUntil = now + IDLE_MS;
   };
-
-  window.addEventListener('pagehide', () => {
-    flush();
-    stopDwell();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      flush(); // 切后台：把已过时间补上，之后暂停
-    } else {
-      lastPing = Date.now(); // 回前台：从头计，不算后台停留
+  function flush() {
+    if (!lastPing) return;
+    const end = Math.min(Date.now(), activeUntil);
+    const sec = Math.floor((end - lastPing) / 1000);
+    if (sec > 0) {
+      sendDwell(vid, pvId, sec);
+      lastPing += sec * 1000;
     }
-  });
+  }
+  const pause = () => {
+    flush();
+    lastPing = activeUntil = 0;
+    stopDwell();
+  };
+  const resume = () => {
+    if (document.hidden || dwellTimer !== undefined) return;
+    activate();
+    dwellTimer = window.setInterval(flush, DWELL_INTERVAL_MS);
+  };
+  for (const event of ['scroll', 'pointerdown', 'keydown', 'input']) {
+    document.addEventListener(event, activate, { capture: true, passive: true });
+  }
+  window.addEventListener('pagehide', pause);
+  window.addEventListener('pageshow', resume);
+  document.addEventListener('visibilitychange', () => document.hidden ? pause() : resume());
+  resume();
 }
 
 /** 上报一次页面浏览，并启动停留时长统计。静默失败，不影响页面本身。 */

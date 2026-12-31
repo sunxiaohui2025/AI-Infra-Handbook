@@ -347,7 +347,7 @@ assert('/api/live 未绑定 LIVE_ROOM → 501', (await call('GET', '/api/live'))
   const across = await hit(eB, '/api/admin/stats');
   assert('跨 isolate 命中 D1 持久缓存(0 次重算)', heavy === afterFirst, 'heavy=' + heavy);
   assert('跨 isolate 结果一致', across.data.kpi.totalPv === first.data.kpi.totalPv);
-  const cachedRow = cacheDb.prepare(`SELECT value, updated_at FROM stats_cache WHERE key = 'stats'`).get();
+  const cachedRow = cacheDb.prepare(`SELECT value, updated_at FROM stats_cache WHERE key = 'stats:v2'`).get();
   assert('stats 结果已持久化到 stats_cache', !!cachedRow && !!JSON.parse(cachedRow.value).kpi,
     JSON.stringify(cachedRow && cachedRow.updated_at));
 
@@ -407,6 +407,38 @@ assert('/api/live 未绑定 LIVE_ROOM → 501', (await call('GET', '/api/live'))
   const st = await worker.fetch(new Request('https://example.com/api/admin/stats'), pdfEnv);
   const sd = await st.json().catch(() => ({}));
   assert('下载不进 pageviews 的 KPI', sd.kpi && sd.kpi.totalPv === 3, 'totalPv=' + (sd.kpi && sd.kpi.totalPv));
+}
+
+// 两个后端共享同一组边界样本，使用内存库，不接触本地读者数据。
+{
+  process.env.AI_DB = ':memory:';
+  const { db: sample, getDashboard } = await import('./db.js');
+  const { windows, summarize } = await import('./metrics.js');
+  const now = windows();
+  assert('北京时间零点', windows(Date.parse('2026-12-30T16:00:00Z')).today === '2026-12-30T16:00:00.000Z');
+  assert('访客为空时回访率为零', getDashboard().kpi.returnRate === 0);
+  assert('653 位回访者占 2680 位访客的 24.4%', summarize(now, {},
+    { totalVisitors: 2680, returningVisitors: 653 }, [], 0).kpi.returnRate === 24.4);
+  const insert = sample.prepare('INSERT INTO pageviews (vid,path,ts,dwell) VALUES (?,?,?,?)');
+  const visitor = sample.prepare('INSERT INTO visitors (vid,first_seen,last_seen,visit_count) VALUES (?,?,?,?)');
+  visitor.run('a',now.week,now.today,3);
+  visitor.run('b',now.today,now.today,1);
+  insert.run('a','/l/1/',new Date(Date.parse(now.week) - 1).toISOString(),0);
+  insert.run('a','/l/2/',new Date(now.midnight - 1).toISOString(),120);
+  insert.run('a','/l/3/',now.today,9000);
+  insert.run('a','/l/4/',now.today,0);
+  insert.run('b','/',now.today,60);
+  const local = getDashboard();
+  const response = await worker.fetch(new Request('https://example.com/api/admin/stats'),
+    { DB: makeMockD1(sample) });
+  const remote = await response.json();
+  for (const { kpi, series } of [local,remote]) {
+    assert('一人多次回访只计一次', kpi.returnRate === 50 && kpi.returningVisitors === 1);
+    assert('今日零点与趋势一致', kpi.today === 3 && series.at(-1).pv === 3 && kpi.todayUv === 2);
+    assert('七天排除过期访问', kpi.weekPv === 4 && kpi.weekUv === 2);
+    assert('停留封顶且不丢失零秒页', kpi.totalDwell === 5580 && kpi.totalPv === 5);
+  }
+  sample.close();
 }
 
 console.log('');

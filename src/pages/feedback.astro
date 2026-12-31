@@ -2,22 +2,55 @@
 // 留言板页面：公开提交与浏览，留言和管理员回复对所有人可见。
 import Base from '../layouts/Base.astro';
 import Feedback from '../components/Feedback.astro';
+const email = 'sunxiaohui2022@gmail.com';
 ---
 <Base title="留言板 · 反馈意见" view="home">
   <main class="ai-scroll" id="main">
     <div class="ai-fb-wrap">
       <div class="ai-fb-head">
         <h1>留言板</h1>
-        <p>课程相关的疑问、纠错和建议都可以留下，我会逐条回复，所有留言公开可见。</p>
+        <p>欢迎留言提问、纠错或分享建议，我会逐条回复。所有留言公开可见。</p>
+        <p class="contact">
+          <span>想私下交流，也可以发邮件给我</span>
+          <span class="address">
+            <a href={`mailto:${email}`}>{email}</a>
+            <button type="button" id="copy-email" aria-live="polite">复制邮箱</button>
+          </span>
+        </p>
       </div>
       <Feedback />
     </div>
   </main>
 </Base>
 
+<script>
+  const copy = document.querySelector<HTMLButtonElement>('#copy-email');
+  const address = document.querySelector('.address a');
+  if (copy && address) {
+    let reset: number;
+    copy.addEventListener('click', async () => {
+      clearTimeout(reset);
+      try {
+        await navigator.clipboard.writeText(address.textContent!.trim());
+        copy.textContent = '已复制';
+      } catch {
+        window.getSelection()?.selectAllChildren(address);
+        copy.textContent = '请手动复制';
+      }
+      reset = window.setTimeout(() => { copy.textContent = '复制邮箱'; }, 2000);
+    });
+  }
+</script>
+
 <style>
   .ai-fb-wrap { max-width: 720px; margin: 0 auto; padding: 48px 20px 90px; }
   .ai-fb-head { text-align: center; margin-bottom: 26px; }
   .ai-fb-head h1 { font-size: 30px; margin: 0 0 8px; }
   .ai-fb-head p { color: #6b7280; margin: 0; font-size: 14px; }
+  .ai-fb-head .contact { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
+  .address { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+  .address a { color: var(--accent); text-underline-offset: 3px; }
+  .address a:hover { text-decoration: underline; }
+  .address button { color: var(--ink-2); font-size: 12px; padding: 4px 9px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-pill); cursor: pointer; }
+  .address button:hover { color: var(--accent); border-color: currentColor; }
 </style>
